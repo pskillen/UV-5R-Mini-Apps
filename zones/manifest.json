@@ -1,0 +1,11 @@
+{
+  "name": "ZONES",
+  "title": "Zones",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "Puts each side in a zone from Codeplug Studio: UP, DOWN and the channel scan then stay inside it.",
+  "system": "1.0.23",
+  "source": "zones.c",
+  "picture": "zones.png",
+  "news": "First version. Needs the zone table written by Codeplug Studio."
+}
