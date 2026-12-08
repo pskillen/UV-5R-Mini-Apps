@@ -15,7 +15,6 @@
 
 #define APP_VERSION "1.0"
 
-#define ZONES_SYSTEM "1.0.23"               /* the oldest system with the zone feature table */
 #define SLOTS        999u                   /* channels */
 #define MAXZ         24u                    /* zones in a table */
 #define NAMES        0x200u                 /* 24 name records of 16 bytes */
@@ -527,7 +526,7 @@ static AppsResult_t tick(bool full)
 	full = full || s_clear;
 	if (!s_z || !gAppsFlashOk) {
 		if (full)
-			message(s_z ? "NO FLASH" : "UPDATE THE SYSTEM", s_z ? "" : "ZONES NEED " ZONES_SYSTEM, s_z ? "" : "OR NEWER");
+			message(s_z ? "NO FLASH" : "NO ZONE SUPPORT", s_z ? "" : "IN THIS SYSTEM", "");
 		s_clear = false;
 		return APPS_STAY;
 	}
