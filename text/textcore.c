@@ -26,6 +26,9 @@
 #define FLAG_DONE  (1u << 13)
 #define RX_FLAGS   (FLAG_SYNC | FLAG_FULL | FLAG_DONE)
 #define TX_DONE    (1u << 15)
+#define CRC_ON     (1u << 6)             /* REG_5C: the chip checks the packet's CRC */
+#define CRC_OK     (1u << 4)             /* REG_0B: it did, and the packet is good (valid on RX done) */
+#define MIC_BITS   0x3Fu                 /* REG_7D: the mic gain, bits 0..5 on NRFB and 0..4 on NRF (bit 5 is 0 there) */
 
 #define WORD_MS    700u                  /* no word this long: the packet is over */
 #define REPLY_MS   250u
@@ -151,7 +154,7 @@ static bool tx_wait(void)
 static const char *transmit(TextCore_t *t, const uint8_t *p, unsigned n)
 {
 	const TcModem_t *m = t->proto->modem;
-	uint16_t tone, r40, r2b;
+	uint16_t tone, r40, r2b, r7d;
 	uint8_t power;
 	const char *why = 0;
 	bool ok;
@@ -160,6 +163,7 @@ static const char *transmit(TextCore_t *t, const uint8_t *p, unsigned n)
 	APP_OwnSide();
 	tone = gVfo.tx_tone;
 	power = gVfo.power;
+	r7d = BK4819_ReadRegister(BK4819_REG_7D);
 	gVfo.tx_tone = 0;
 	if (t->proto->low)
 		gVfo.power = POWER_LOW;
@@ -170,7 +174,7 @@ static const char *transmit(TextCore_t *t, const uint8_t *p, unsigned n)
 		why = RADIO_TxRefusal();
 		return why ? why : "TX REFUSED";
 	}
-	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   /* the microphone off */
+	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(r7d & ~MIC_BITS));   /* the microphone off, on both kinds of radio */
 	r40 = BK4819_ReadRegister(REG_40);
 	r2b = BK4819_ReadRegister(REG_2B);
 	if (m->flat) {
@@ -198,6 +202,7 @@ static const char *transmit(TextCore_t *t, const uint8_t *p, unsigned n)
 	BK4819_WriteRegister(REG_2B, r2b);
 	BK4819_WriteRegister(BK4819_REG_3F, 0);
 	RADIO_EndTx();
+	BK4819_WriteRegister(BK4819_REG_7D, r7d);
 	rx_arm(t);
 	return why;
 }
@@ -228,9 +233,15 @@ static bool rx_poll(TextCore_t *t)
 			t->rx[t->rx_n++] = BK4819_ReadRegister(BK4819_REG_5F);
 		t->rx_on = true;
 		t->rx_ms = WORD_MS;
-		if (t->rx_n >= m->words) {
-			rx_restart(t);
-			return true;
+		/* with the chip's CRC on its result is valid only on RX done: the last word alone does not finish the packet */
+		if (t->rx_n >= m->words && (!(m->r5c & CRC_ON) || (f & FLAG_DONE))) {
+			bool good = !(m->r5c & CRC_ON) || (BK4819_ReadRegister(BK4819_REG_0B) & CRC_OK);
+
+			rx_restart(t);               /* REG_0B is read before the receiver starts again */
+			if (good)
+				return true;
+			t->bad++;                    /* the CRC failed: the packet is dropped */
+			return false;
 		}
 	}
 	if (t->rx_on) {
@@ -322,15 +333,17 @@ static void send_now(TextCore_t *t)
 static void call(TextCore_t *t)
 {
 	static const uint8_t C[5] = { 13, CODE / 100u, CODE / 10u % 10u, CODE % 10u, 13 };
+	uint16_t r7d;
 
 	if (t->quiet || (t->near && gAppsUptimeMs - t->near < 60000u))
 		return;
 	TC_Line(ROWS, "CALLING...", COLOR_TX);
 	modem_off();
 	APP_OwnSide();
+	r7d = BK4819_ReadRegister(BK4819_REG_7D);
 	if (!RADIO_StartTx())                /* refused: transmit says why */
 		return;
-	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   /* no microphone */
+	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(r7d & ~MIC_BITS));   /* no microphone, on both kinds of radio */
 	for (unsigned i = 0; i < 20u; i++) { /* half a second first, for their squelch */
 		SYSTEM_WatchdogClear();
 		if (i >= 10u && (i & 1u))
@@ -341,6 +354,7 @@ static void call(TextCore_t *t)
 	}
 	RADIO_TxToneOff();
 	RADIO_EndTx();
+	BK4819_WriteRegister(BK4819_REG_7D, r7d);
 	SYSTEM_DelayMs(300);                 /* for the app to open */
 }
 

@@ -324,6 +324,7 @@ static int servers(void)
 #define FLAG_DONE  (1u << 13)
 #define RX_FLAGS   (FLAG_SYNC | FLAG_FULL | FLAG_DONE)
 #define TX_DONE    (1u << 15)
+#define MIC_BITS   0x3Fu                      // REG_7D: the mic gain, bits 0..5 on NRFB and 0..4 on NRF (bit 5 is 0 there)
 #define R59        0x0008u
 #define WORDS      16u
 #define WORD_MS    700u                       // no word this long: the packet is over
@@ -444,7 +445,7 @@ static const char *chan_tx(void)              // 0: on the air, on the channel; 
 // packets one after the other in one transmission; 0: sent, or why not
 static const char *transmit(const uint8_t *p, unsigned n)
 {
-	uint16_t tone, r40, r2b;
+	uint16_t tone, r40, r2b, r7d;
 	uint8_t power;
 	const char *why = 0;
 
@@ -454,6 +455,7 @@ static const char *transmit(const uint8_t *p, unsigned n)
 	power = gVfo.power;
 	gVfo.tx_tone = 0;
 	gVfo.power = s_high ? POWER_HIGH : POWER_LOW;
+	r7d = BK4819_ReadRegister(BK4819_REG_7D);
 	why = chan_tx();                          // every transmit check applies, on the channel
 	gVfo.tx_tone = tone;
 	gVfo.power = power;
@@ -461,7 +463,7 @@ static const char *transmit(const uint8_t *p, unsigned n)
 		rx_arm();
 		return why;
 	}
-	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   // the microphone off
+	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(r7d & ~MIC_BITS));   // the microphone off, on both kinds of radio
 	r40 = BK4819_ReadRegister(0x40);
 	r2b = BK4819_ReadRegister(0x2B);
 	BK4819_WriteRegister(0x40, (uint16_t)((r40 & 0xF000u) | (gVfo.narrow ? 1200u : 1300u)));
@@ -491,6 +493,7 @@ static const char *transmit(const uint8_t *p, unsigned n)
 	BK4819_WriteRegister(0x2B, r2b);
 	BK4819_WriteRegister(BK4819_REG_3F, 0);
 	RADIO_EndTx();
+	BK4819_WriteRegister(BK4819_REG_7D, r7d);
 	rx_arm();
 	s_dirty = true;
 	return why;
@@ -680,6 +683,7 @@ static const char *call(void)                 // 0: called, or no need; else why
 {
 	static const uint8_t C[5] = { 13, CODE / 100u, CODE / 10u % 10u, CODE % 10u, 13 };
 	uint8_t power = gVfo.power;
+	uint16_t r7d = BK4819_ReadRegister(BK4819_REG_7D);
 	const char *why;
 
 	if (s_near && gAppsUptimeMs - s_near < 60000u)
@@ -694,7 +698,7 @@ static const char *call(void)                 // 0: called, or no need; else why
 		rx_arm();
 		return why;
 	}
-	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(BK4819_ReadRegister(BK4819_REG_7D) & ~0x1Fu));   // the microphone off
+	BK4819_WriteRegister(BK4819_REG_7D, (uint16_t)(r7d & ~MIC_BITS));   // the microphone off, on both kinds of radio
 	for (unsigned i = 0; i < 20u; i++) {      // half a second first, for their squelch
 		SYSTEM_WatchdogClear();
 		if (i >= 10u && (i & 1u))
@@ -705,6 +709,7 @@ static const char *call(void)                 // 0: called, or no need; else why
 	}
 	RADIO_TxToneOff();
 	RADIO_EndTx();
+	BK4819_WriteRegister(BK4819_REG_7D, r7d);
 	SYSTEM_DelayMs(300);                      // for the app to open
 	return 0;
 }
