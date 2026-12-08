@@ -1,12 +1,12 @@
 {
   "name": "AES TEXT",
   "title": "AES text",
-  "version": "2.4",
+  "version": "2.5",
   "category": "Digital",
   "description": "Encrypted text in servers and channels, with the AES hardware in the radio's processor. A password makes a server with ten channels; the radio follows every server it joined. Not tried on a radio.",
   "source": "aestext.c",
   "picture": "aestext.png",
   "needs": "APP_Background",
-  "news": "Builds again for systems before 1.0.14. It now listens with the side's own squelch.",
+  "news": "The microphone is off on NRFB radios too while it sends.",
   "warning": "Research mode only. Do not use it without a dummy load."
 }
