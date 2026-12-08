@@ -26,6 +26,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [REFLEX](reflex) | how fast are you | Games |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
+| [ZONES](zones) | puts each side in a zone written by Codeplug Studio: UP, DOWN and the channel scan stay inside it; needs a system with the zone feature table | Tools |
 | [APRS](aprs) | positions, stations heard and messages | Digital |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
