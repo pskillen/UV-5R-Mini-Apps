@@ -695,7 +695,8 @@ AppsResult_t TC_Key(TextCore_t *t, KEY_Code_t k)
 }
 
 /* The squelch opens only on CTCSS 254.1 Hz, which the packets don't carry: it stays shut and the speaker off while the
- * modem listens, and the packets are read all the same. The side's own tone comes back when the app is left. The
+ * modem listens, unless the squelch level is 0 or the monitor key is held (then the speaker opens). The packets are read
+ * all the same. The side's own tone comes back when the app is left. The
  * transmit tone is not touched (the DTMF call and the packets use it). */
 #define SILENT 2541u
 static uint16_t s_rx_tone;
