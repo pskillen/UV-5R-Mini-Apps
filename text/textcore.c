@@ -106,7 +106,8 @@ static void rx_restart(TextCore_t *t)
 }
 
 /* what rx_arm last tuned to, and what the registers held after the system's call (it adds the calibration's trim) */
-static uint32_t s_tuned, s_r38, s_r39;
+static uint32_t s_tuned;
+static uint16_t s_r38, s_r39;
 
 static void rx_arm(TextCore_t *t)
 {

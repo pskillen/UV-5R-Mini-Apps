@@ -73,7 +73,8 @@ static uint16_t    s_rx[16], s_rx_ms;
 static uint8_t     s_rx_n;
 static bool        s_rx_on;
 static int16_t     s_offset, s_learned;
-static uint32_t    s_tuned, s_r38, s_r39;   // what rx_arm tuned to, and the registers after the system's call
+static uint32_t    s_tuned;
+static uint16_t    s_r38, s_r39;   // what rx_arm tuned to, and the registers after the system's call
 // the memory channel everything is on
 static uint16_t    s_cnum;
 static uint32_t    s_cfreq;          // its receive frequency in 10 Hz units; only good when s_cset
