@@ -214,7 +214,7 @@ static bool rx_poll(TextCore_t *t)
 	uint16_t f;
 	unsigned n;
 
-	if (RADIO_State() != RADIO_RX)
+	if (RADIO_State() == RADIO_TX)       /* a packet comes under its own signal: an open squelch too */
 		return false;
 	if (!rx_armed(t)) {
 		rx_arm(t);
@@ -507,7 +507,7 @@ void TC_Tick(TextCore_t *t)
 	}
 	if (t->say_ms && (t->say_ms = t->say_ms > APP_TICK_MS ? (uint16_t)(t->say_ms - APP_TICK_MS) : 0) == 0)
 		t->redraw = true;
-	if (RADIO_State() != RADIO_RX || t->rx_on)
+	if (RADIO_State() == RADIO_TX || t->rx_on)
 		return;
 	if (t->re_ms) {
 		t->re_old = (uint16_t)(t->re_old + APP_TICK_MS);
@@ -694,9 +694,24 @@ AppsResult_t TC_Key(TextCore_t *t, KEY_Code_t k)
 	return APPS_STAY;
 }
 
+/* The squelch opens only on CTCSS 254.1 Hz, which the packets don't carry: it stays shut and the speaker off while the
+ * modem listens, unless the squelch level is 0 or the monitor key is held (then the speaker opens). The packets are read
+ * all the same. The side's own tone comes back when the app is left. The
+ * transmit tone is not touched (the DTMF call and the packets use it). */
+#define SILENT 2541u
+static uint16_t s_rx_tone;
+static bool     s_held;
+
 void TC_Enter(TextCore_t *t)
 {
 	APP_OwnSide();
+	if (!s_held) {
+		s_rx_tone = gVfo.rx_tone;
+		s_held = true;
+		APP_HoldSaves(true);
+	}
+	gVfo.rx_tone = SILENT;
+	RADIO_Apply();
 	if (!t->me)
 		t->me = (uint8_t)(1u + TC_Random() % 255u);
 	t->id = (uint8_t)TC_Random();
@@ -717,5 +732,11 @@ void TC_Leave(TextCore_t *t)
 	if (t->view == V_TYPE)
 		TEXT_End();
 	modem_off();
+	APP_OwnSide();
+	if (s_held) {
+		gVfo.rx_tone = s_rx_tone;
+		s_held = false;
+		APP_HoldSaves(false);
+	}
 	RADIO_Apply();
 }
