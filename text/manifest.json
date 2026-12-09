@@ -1,7 +1,7 @@
 {
   "name": "TEXT",
   "title": "Text messages",
-  "version": "1.4",
+  "version": "1.5",
   "category": "Digital",
   "description": "Text messages to other radios with this app, to UV-5R Minis with jakegarrett13-afk's mod, or to a UV-K5 with the UV_K5_playground messenger. Not tried on a radio yet.",
   "system": "1.0.18",
@@ -11,7 +11,7 @@
     "textcore.c",
     "txt.c"
   ],
-  "news": "K5 mode drops a packet whose CRC failed. The microphone is off on NRFB radios too while it sends.",
+  "news": "1.5: a packet is read while its signal holds the squelch open, and the speaker stays off while the app listens. 1.4: K5 mode drops a packet whose CRC failed, and the microphone is off on NRFB radios too while it sends.",
   "warning": "Experimental.",
   "picture": "text.png"
 }
