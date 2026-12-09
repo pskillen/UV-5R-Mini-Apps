@@ -1,12 +1,12 @@
 {
   "name": "AES TEXT",
   "title": "AES text",
-  "version": "2.5",
+  "version": "2.6",
   "category": "Digital",
   "description": "Encrypted text in servers and channels, with the AES hardware in the radio's processor. A password makes a server with ten channels; the radio follows every server it joined. Not tried on a radio.",
   "source": "aestext.c",
   "picture": "aestext.png",
-  "needs": "APP_Background",
-  "news": "The microphone is off on NRFB radios too while it sends.",
+  "needs": "BK4819_SetFrequency",
+  "news": "Receive is tuned with the calibration trim, as the system does. It needs a system with BK4819_SetFrequency for apps.",
   "warning": "Research mode only. Do not use it without a dummy load."
 }

@@ -105,13 +105,19 @@ static void rx_restart(TextCore_t *t)
 	t->rx_n = 0;
 }
 
+/* what rx_arm last tuned to, and what the registers held after the system's call (it adds the calibration's trim) */
+static uint32_t s_tuned;
+static uint16_t s_r38, s_r39;
+
 static void rx_arm(TextCore_t *t)
 {
 	uint32_t f = gVfo.freq + (uint32_t)(t->offset / 10);
 
-	if (BK4819_ReadRegister(BK4819_REG_38) != (f & 0xFFFFu) || BK4819_ReadRegister(BK4819_REG_39) != f >> 16) {
-		BK4819_WriteRegister(BK4819_REG_38, (uint16_t)f);
-		BK4819_WriteRegister(BK4819_REG_39, (uint16_t)(f >> 16));
+	if (f != s_tuned || BK4819_ReadRegister(BK4819_REG_38) != s_r38 || BK4819_ReadRegister(BK4819_REG_39) != s_r39) {
+		BK4819_SetFrequency(f);
+		s_tuned = f;
+		s_r38 = BK4819_ReadRegister(BK4819_REG_38);
+		s_r39 = BK4819_ReadRegister(BK4819_REG_39);
 		BK4819_WriteRegister(BK4819_REG_30, 0x0000);
 		BK4819_WriteRegister(BK4819_REG_30, 0xBFF1);
 	}

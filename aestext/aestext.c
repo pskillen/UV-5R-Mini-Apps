@@ -73,6 +73,8 @@ static uint16_t    s_rx[16], s_rx_ms;
 static uint8_t     s_rx_n;
 static bool        s_rx_on;
 static int16_t     s_offset, s_learned;
+static uint32_t    s_tuned;
+static uint16_t    s_r38, s_r39;   // what rx_arm tuned to, and the registers after the system's call
 // the memory channel everything is on
 static uint16_t    s_cnum;
 static uint32_t    s_cfreq;          // its receive frequency in 10 Hz units; only good when s_cset
@@ -366,9 +368,11 @@ static void rx_arm(void)
 		return;
 	f = s_cfreq + (uint32_t)(s_offset / 10);
 
-	if (BK4819_ReadRegister(BK4819_REG_38) != (f & 0xFFFFu) || BK4819_ReadRegister(BK4819_REG_39) != f >> 16) {
-		BK4819_WriteRegister(BK4819_REG_38, (uint16_t)f);
-		BK4819_WriteRegister(BK4819_REG_39, (uint16_t)(f >> 16));
+	if (f != s_tuned || BK4819_ReadRegister(BK4819_REG_38) != s_r38 || BK4819_ReadRegister(BK4819_REG_39) != s_r39) {
+		BK4819_SetFrequency(f);               // the system adds the calibration's trim
+		s_tuned = f;
+		s_r38 = BK4819_ReadRegister(BK4819_REG_38);
+		s_r39 = BK4819_ReadRegister(BK4819_REG_39);
 		BK4819_WriteRegister(BK4819_REG_30, 0x0000);
 		BK4819_WriteRegister(BK4819_REG_30, 0xBFF1);
 	}
