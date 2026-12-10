@@ -37,7 +37,7 @@ static void draw(bool full)
 
 	if (full) {
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
-		UI_TitleBar("BT CHIRP", "");
+		UI_TitleBar("BT CPS", "");
 	}
 #if PROGRAM_BT
 	UI_TitleRight(S.linked ? "LINKED" : "WAITING", S.linked ? COLOR_RX : COLOR_DIM);
@@ -45,7 +45,7 @@ static void draw(bool full)
 		UI_PrintString("NAME", 2, ROW_Y(0), COLOR_TEXT, COLOR_BG, 1);
 		UI_PrintString(gRadioName, 32, ROW_Y(0), COLOR_TEXT, COLOR_BG, 1);
 		UI_PrintString("PC: BLE_SERIAL.PY", 2, ROW_Y(2), COLOR_DIM, COLOR_BG, 1);
-		UI_PrintString("CHIRP PORT CUSTOM:", 2, ROW_Y(3), COLOR_DIM, COLOR_BG, 1);
+		UI_PrintString("CPS PORT CUSTOM:", 2, ROW_Y(3), COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString("SOCKET://LOCALHOST", 2, ROW_Y(4), COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString(":5005", 2, ROW_Y(5), COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString("EXIT CLOSES THE LINK", 2, 118, COLOR_DIM, COLOR_BG, 1);
@@ -139,5 +139,5 @@ static AppsResult_t tick(bool full)
 	return r;
 }
 
-USER_APP_FULL("BT CHIRP", enter, key, tick, leave, false, false,
-                               "CHIRP OVER BLUETOOTH\nPC: BLE_SERIAL.PY\nPORT SOCKET://\nLOCALHOST:5005\n5 PAIRING MODE\nEXIT BACK", 0);
+USER_APP_FULL("BT CPS", enter, key, tick, leave, false, false,
+                               "CPS OVER BLUETOOTH\nPC: BLE_SERIAL.PY\nPORT SOCKET://\nLOCALHOST:5005\n5 PAIRING MODE\nEXIT BACK", 0);

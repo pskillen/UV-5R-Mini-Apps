@@ -1,13 +1,13 @@
 {
-  "name": "BT CHIRP",
-  "title": "BT CHIRP",
-  "version": "1.3",
+  "name": "BT CPS",
+  "title": "Bluetooth CPS",
+  "version": "1.4",
   "category": "Bluetooth",
-  "description": "Program the radio with CHIRP without the cable.",
+  "description": "Program the radio without the cable, from the web page's CPS or from CHIRP.",
   "system": "1.0.18",
   "id": 16,
   "source": "btchirp.c",
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
+  "news": "Renamed from BT CHIRP.",
   "warning": "Experimental.",
   "picture": "btchirp.png"
 }

@@ -9,7 +9,9 @@
  *   Send      1 sends our position report now (radio/aprs.c, AFSK from the BK4819's tone generator, radio.c
  *             RADIO_SendAfsk), through the normal transmit checks (TX lock: only where the radio may transmit). With
  *             BEACON set, it is also sent every 10, 20 or 30 minutes while the app is open.
- *   Settings  * : call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID, icon, latitude and longitude (typed DDMM.m, *
+ *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
+ *             EXIT puts it back. The frequency (typed in MHz; none: the region's) is kept in the app's own flash.
+ *             The rows: call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID, icon, latitude and longitude (typed DDMM.m, *
  *             flips N/S or E/W), the beacon time and the receive mode. Kept with the radio's settings.
  *
  *   Messages  2 : who to, the text, SEND, and the last messages to us. One to us opens by itself (unless something is being
@@ -28,6 +30,7 @@
 #include "app/userapp.h"
 #define APP_MODE 1                       /* MODULATION: APRS (gAppMode) */
 #include "app/app.h"
+#include "app/appdata.h"
 #include "app/keys.h"
 #include "app/monitor.h"
 #include "driver/bk4819.h"
@@ -55,9 +58,12 @@ typedef struct {
 } Heard_t;
 
 enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT };   /* V_TYPE: a field of V_MSG */
-enum { S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
+enum { S_FREQ, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
+#define FREQ_KEY   0x46525031u          /* the tag of the kept frequency */
 
 static AprsConf_t s_c;
+static uint32_t   s_freq, s_freq_kept;   /* 10 Hz units, 0: the region's */
+static uint8_t    s_old;                 /* a choice row's value before UP/DOWN, for EXIT */
 static Vfo_t      s_vfo_was;
 static Heard_t    s_heard[HEARD_N];
 static uint8_t    s_n, s_sel, s_view, s_row, s_mode;
@@ -93,11 +99,20 @@ static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0
 
 static uint32_t aprs_freq(void)          /* 10 Hz units */
 {
+	if (s_freq)
+		return s_freq;
 	switch (TXLOCK_Region()) {
 	case REGION_US: return 14439000u;
 	case REGION_AU: return 14517500u;
 	default:        return 14480000u;
 	}
+}
+
+static const StorageFeature_t *store(void)
+{
+	const StorageFeature_t *st = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, APPDATA_FEATURE_REV);
+
+	return st && st->size >= sizeof *st ? st : 0;
 }
 
 static bool miles(void) { return TXLOCK_Region() == REGION_US; }
@@ -181,57 +196,67 @@ static void bottom(const char *hint)
 	line(118, s_say_ms ? s_say : hint, s_say_ms ? COLOR_WARN : COLOR_DIM);
 }
 
-static void stat_line(void)
-{
-	const FskRxStat_t *st = FSKRX_Stat();
-	char b[24], *o = b;
-	o = put(o, "SYN ");
-	o = APPS_PutInt(o, st->syncs);
-	o = put(o, " OK ");
-	o = APPS_PutInt(o, st->frames);
-	o = put(o, " BAD ");
-	o = APPS_PutInt(o, st->bad);
-	o = put(o, s_mode ? " M2" : " M1");
-	line(15, b, COLOR_DIM);
-}
-
 static void title(void)
 {
 	char f[12];
+
 	APPS_FormatMhz(f, aprs_freq());
 	UI_TitleBar(s_view >= V_SET ? "APRS SET" : s_view >= V_MSG ? "APRS MESSAGE" : "APRS", s_view >= V_MSG && s_view < V_SET ? "" : f);
 }
 
+/* The list: how many were heard, then a row each: call, what it sent, how far (or how long ago).
+ * The row UP/DOWN are on is filled. */
+#define LIST_Y(r)   ((uint8_t)(30u + 12u * (r)))
+
 static void draw_list(void)
 {
-	stat_line();
+	char b[24], *o;
+
+	if (!s_n)
+		put(b, "LISTENING");
+	else
+		put(APPS_PutInt(b, s_n), s_n == 1u ? " STATION" : " STATIONS");
+	UI_PrintPadded(b, 4, 16, COLOR_RX, COLOR_BG, 20);
+	ST7735S_FillRect(0, 27, LCD_WIDTH, 1, COLOR_FAINT);
 	for (unsigned r = 0; r < HEARD_N; r++) {
-		char b[24], *o = b;
+		bool on = r < s_n && r == s_sel;
+		uint16_t bg = on ? COLOR_ACCENT : COLOR_BG;
+		const Heard_t *e = &s_heard[r];
+
+		for (o = b; o < b + 21; o++)
+			*o = ' ';
+		b[21] = 0;
 		if (r < s_n) {
-			const Heard_t *e = &s_heard[r];
-			unsigned k;
-			for (k = 0; e->h.from[k] && k < 9u; k++)
-				*o++ = e->h.from[k];
-			o = pad(o, b, 10);
-			o = put(o, e->h.kind);
-			o = pad(o, b, 17);
-			if (e->h.has_pos && have_pos())
-				dist_text(o, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), 0));
-			else
-				age_text(o, gAppsUptimeMs - e->t);
-		} else
-			b[0] = 0;
-		if (r == 0 && !s_n)
-			put(b, "LISTENING...");
-		line(ROW_Y(r), b, r < s_n && r == s_sel ? COLOR_ACCENT :
-		                  r < s_n && for_me(&s_heard[r].h) ? COLOR_WARN : COLOR_TEXT);
+			char v[12];
+			unsigned n = 0;
+
+			for (unsigned k = 0; k < 9u && e->h.from[k]; k++)
+				b[k] = e->h.from[k];
+			for (unsigned k = 0; k < 5u && e->h.kind[k]; k++)
+				b[10u + k] = e->h.kind[k];
+			if (e->h.has_pos && have_pos()) {
+				o = dist_text(v, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), 0));
+				put(o, miles() ? "MI" : "KM");
+			} else
+				age_text(v, gAppsUptimeMs - e->t);
+			while (v[n])
+				n++;
+			for (unsigned k = 0; k < n && k < 6u; k++)    /* at the right */
+				b[21u - n + k] = v[k];
+		}
+		ST7735S_FillRect(0, LIST_Y(r), LCD_WIDTH, 2, bg);
+		ST7735S_FillRect(0, (uint8_t)(LIST_Y(r) + 2u), 2, 9, bg);
+		UI_PrintPadded(b, 2, (uint8_t)(LIST_Y(r) + 2u),
+		               on ? COLOR_TEXT : r < s_n && for_me(&e->h) ? COLOR_WARN : COLOR_TEXT, bg, 21);
+		ST7735S_FillRect(0, (uint8_t)(LIST_Y(r) + 9u), LCD_WIDTH, 2, bg);
 	}
 	if (unread()) {
-		char b[24];
-		put(APPS_PutInt(put(b, "2 READ: "), (int)unread()), " NEW");
+		put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
 		bottom(b);
-	} else
-		bottom(s_c.call[0] ? "1 SEND 2 MSG * SET" : "* SET YOUR CALL");
+	} else {
+		APRS_CallText(b, &s_c);
+		bottom(b);
+	}
 }
 
 static void text_rows(const char *t, unsigned r, uint16_t fg);
@@ -360,6 +385,13 @@ static const char *const EVERY_NAME[4] = { "OFF", "10 MIN", "20 MIN", "30 MIN" }
 static void set_value(char *o, unsigned row)
 {
 	switch (row) {
+	case S_FREQ:
+		APPS_FormatMhz(o, aprs_freq());
+		while (*o == ' ' || (*o && o[1]))
+			o++;
+		if (!s_freq)
+			put(o + 1, " AUTO");
+		break;
 	case S_CALL:   put(o, s_c.call[0] ? s_c.call : "NOT SET"); break;
 	case S_SSID:   APPS_PutInt(o, s_c.ssid); break;
 	case S_ICON:   put(o, APRS_IconName(s_c.icon)); break;
@@ -383,6 +415,19 @@ static void edit_value(char *o, unsigned row)
 		*o = 0;
 		return;
 	}
+	if (row == S_FREQ) {                 /* "144.3__" */
+		for (unsigned k = 0; k < 6u; k++) {
+			if (k == 3u)
+				*o++ = '.';
+			*o++ = k < s_ed_n ? s_ed[k] : '_';
+		}
+		*o = 0;
+		return;
+	}
+	if (row != S_LAT && row != S_LON) {  /* a choice: UP/DOWN change it */
+		set_value(o, row);
+		return;
+	}
 	{
 		unsigned dd = row == S_LAT ? 2u : 3u;
 		for (unsigned k = 0; k < dd + 3u; k++) {
@@ -398,22 +443,30 @@ static void edit_value(char *o, unsigned row)
 
 static void draw_set(void)
 {
-	static const char *const LABEL[S_N] = { "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
-	line(15, "", COLOR_DIM);
+	static const char *const LABEL[S_N] = { "FREQ", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
+
 	for (unsigned r = 0; r < S_N; r++) {
 		char b[24], *o = put(b, LABEL[r]);
+		uint16_t bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
+		uint16_t fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
+		uint8_t y = (uint8_t)(15u + 12u * r);
+
 		o = pad(o, b, 8);
 		if (s_view == V_EDIT && r == s_row)
 			edit_value(o, r);
 		else
 			set_value(o, r);
-		line(ROW_Y(r), b, r == s_row ? (s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT) : COLOR_TEXT);
+		ST7735S_FillRect(0, y, LCD_WIDTH, 12, bg);
+		UI_PrintString(b, 2, (uint8_t)(y + 2u), fg, bg, 1);
 	}
-	line(ROW_Y(7), "", COLOR_DIM);
-	if (s_view == V_EDIT)
-		bottom(s_row == S_CALL ? "F 123/ABC * DEL MENU" : "DIGITS  * N/S E/W MENU");
+	if (s_view != V_EDIT)
+		bottom("MENU PICK  EXIT DONE");
+	else if (s_row == S_CALL)
+		bottom("F 123/ABC * DEL MENU");
+	else if (s_row == S_FREQ || s_row == S_LAT || s_row == S_LON)
+		bottom("TYPE, THEN MENU");
 	else
-		bottom("MENU CHANGE  EXIT DONE");
+		bottom("UP/DN, THEN MENU");
 }
 
 static void draw(bool full)
@@ -474,7 +527,7 @@ static void send_beacon(void)
 
 	s_beacon_ms = every_ms();
 	if (!n)
-		say("SET YOUR CALL (*)");
+		say("NO CALL SIGN SET");
 	else
 		tx_frame(f, n, "BEACON SENT");
 }
@@ -496,7 +549,7 @@ static void send_message(void)
 	seq[2] = 0;
 	n = APRS_BuildMessage(&s_c, s_to, s_text, seq, f, sizeof f);
 	if (!n)
-		say(!s_c.call[0] ? "SET YOUR CALL (*)" : !s_text[0] ? "NO TEXT" : "NOT A CALL SIGN");
+		say(!s_c.call[0] ? "NO CALL SIGN SET" : !s_text[0] ? "NO TEXT" : "NOT A CALL SIGN");
 	else if (tx_frame(f, n, "SENT"))
 		s_m_acked = 1;
 }
@@ -758,11 +811,31 @@ static void vm_start(void)
 }
 
 /* ------------------------------------------------------------------ editing */
+/* a choice row's value, and one step of it (by = 0: only read) */
+static uint8_t choice(int by)
+{
+	switch (s_row) {
+	case S_SSID:   return s_c.ssid = (uint8_t)((s_c.ssid + 16 + by) & 15);
+	case S_ICON:   return s_c.icon = (uint8_t)((s_c.icon + (int)APRS_ICONS + by) % (int)APRS_ICONS);
+	case S_BEACON: return s_c.every = (uint8_t)((s_c.every + 4 + by) & 3);
+	default:
+		if (by) {
+			s_mode ^= 1u;
+			FSKRX_Start(s_mode);
+		}
+		return s_mode;
+	}
+}
+
+static bool typed_row(void) { return s_row == S_FREQ || s_row == S_CALL || s_row == S_LAT || s_row == S_LON; }
+
 static void edit_start(void)
 {
 	s_view = V_EDIT;
 	s_ed_n = 0;
-	if (s_row == S_CALL) {
+	if (!typed_row())
+		s_old = choice(0);
+	else if (s_row == S_CALL) {
 		for (; s_c.call[s_ed_n] && s_ed_n < 6u; s_ed_n++)
 			s_ed[s_ed_n] = s_c.call[s_ed_n];
 		s_ed[s_ed_n] = 0;
@@ -773,7 +846,20 @@ static void edit_start(void)
 
 static void edit_done(void)
 {
-	if (s_row == S_CALL) {
+	if (s_row == S_FREQ) {
+		uint32_t f = 0;
+
+		if (s_ed_n) {
+			for (unsigned k = 0; k < 6u; k++)
+				f = f * 10u + (k < s_ed_n ? (uint32_t)(s_ed[k] - '0') : 0u);
+			f *= 100u;                       /* kHz to 10 Hz */
+			if (s_ed_n < 3u || f < 13000000u || f > 52000000u) {
+				say("130 TO 520 MHZ");
+				return;
+			}
+		}
+		s_freq = f;                          /* none typed: the region's again */
+	} else if (s_row == S_CALL) {
 		char cs[7];
 		uint8_t ss;
 		s_ed[s_ed_n] = 0;
@@ -818,7 +904,23 @@ static void edit_key(KEY_Code_t k)
 {
 	int d = KEY_Digit(k);
 
-	if (s_row == S_CALL) {
+	if (!typed_row()) {
+		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN)
+			(void)choice(k == KEY_ACT_UP ? 1 : -1);
+		else if (k == KEY_ACT_MENU)
+			s_view = V_SET;
+		else if (k == KEY_ACT_EXIT) {        /* as it was */
+			if (s_row == S_SSID)
+				s_c.ssid = s_old;
+			else if (s_row == S_ICON)
+				s_c.icon = s_old;
+			else if (s_row == S_BEACON)
+				s_c.every = s_old;
+			else if (s_mode != s_old)
+				(void)choice(1);
+			s_view = V_SET;
+		}
+	} else if (s_row == S_CALL) {
 		TextResult_t r = TEXT_Key(&s_te, k, gAppsUptimeMs);
 		s_ed_n = s_te.len;
 		if (r == TEXT_DONE)
@@ -830,10 +932,13 @@ static void edit_key(KEY_Code_t k)
 	} else if (k == KEY_ACT_MENU) {
 		edit_done();
 	} else if (k == KEY_STAR) {
-		s_ed_neg = !s_ed_neg;
+		if (s_row == S_FREQ)
+			s_ed_n = 0;
+		else
+			s_ed_neg = !s_ed_neg;
 	} else if (d >= 0) {
 		unsigned dd = s_row == S_LAT ? 2u : 3u;
-		if (s_ed_n < dd + 3u)
+		if (s_ed_n < (s_row == S_FREQ ? 6u : dd + 3u))
 			s_ed[s_ed_n++] = (char)('0' + d);
 	}
 	s_redraw = true;
@@ -1006,6 +1111,13 @@ static void enter(void)
 		vm_start();
 		return;
 	}
+	{
+		const StorageFeature_t *st = store();
+		uint32_t f = 0;
+
+		s_freq = st && st->load(FREQ_KEY, &f, sizeof f) == sizeof f ? f : 0;
+		s_freq_kept = s_freq;
+	}
 	s_vfo_was = gVfo;
 	APP_HoldSaves(true);
 	gVfo.freq = aprs_freq();
@@ -1045,6 +1157,8 @@ static void leave(void)
 	APP_HoldSaves(false);
 	APRS_Pack(&s_c, p);
 	APP_SetAprsConf(p);
+	if (s_freq != s_freq_kept && store())
+		(void)store()->save(FREQ_KEY, &s_freq, sizeof s_freq);
 }
 
 static AppsResult_t key(KEY_Code_t k)
@@ -1098,19 +1212,17 @@ static AppsResult_t key(KEY_Code_t k)
 			APRS_Unpack(p, &s_c);             /* as it will be kept (1/10 minute) */
 			s_beacon_ms = every_ms();
 			s_view = V_LIST;
+			if (gVfo.freq != aprs_freq()) {
+				gVfo.freq = aprs_freq();
+				RADIO_Apply();
+				FSKRX_Start(s_mode);
+			}
 		} else if (k == KEY_ACT_UP)
 			s_row = (uint8_t)((s_row + S_N - 1u) % S_N);
 		else if (k == KEY_ACT_DOWN)
 			s_row = (uint8_t)((s_row + 1u) % S_N);
-		else if (k == KEY_ACT_MENU) {
-			switch (s_row) {
-			case S_SSID:   s_c.ssid = (uint8_t)((s_c.ssid + 1u) & 15u); break;
-			case S_ICON:   s_c.icon = (uint8_t)((s_c.icon + 1u) % APRS_ICONS); break;
-			case S_BEACON: s_c.every = (uint8_t)((s_c.every + 1u) & 3u); break;
-			case S_MODE:   s_mode ^= 1u; FSKRX_Start(s_mode); break;
-			default:       edit_start(); break;
-			}
-		}
+		else if (k == KEY_ACT_MENU)
+			edit_start();
 		s_redraw = true;
 		return APPS_STAY;
 	}
@@ -1181,7 +1293,7 @@ static AppsResult_t tick(bool full)
 	}
 	timers(s_view == V_LIST);
 	if (full || s_redraw || s_drawn != s_view) {
-		draw(full || (s_drawn >= V_SET) != (s_view >= V_SET) || (s_drawn >= V_MSG) != (s_view >= V_MSG));   /* the title */
+		draw(full || (s_drawn != s_view && s_view <= V_DETAIL) || (s_drawn >= V_SET) != (s_view >= V_SET) || (s_drawn >= V_MSG) != (s_view >= V_MSG));   /* the title */
 		s_drawn = s_view;
 		s_redraw = false;
 	}
@@ -1189,5 +1301,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("APRS", enter, key, tick, leave, false, false,
-	"UP/DN  PICK A STATION\nMENU   ITS DETAILS\n1      SEND POSITION\n2      MESSAGES\n0      OTHER RX MODE\n*      SETTINGS\n"
-	"EXIT   BACK\nSET: MENU CHANGES ROW\nCALL: 2=ABC2 ... * DEL\nLAT/LON: * FLIPS N/S", 0);
+	"UP/DN  PICK\nMENU  DETAILS\n1  SEND BEACON\n2  MESSAGES\n*  SETTINGS\n0  RX MODE\nEXIT  LEAVE\nIN SETTINGS:\nMENU  PICK OR KEEP\nUP/DN  CHANGE\n*  N/S OR E/W", 0);
