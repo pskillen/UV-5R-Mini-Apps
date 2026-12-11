@@ -412,20 +412,22 @@ static bool tx_wait(void)
 // This radio's noise floor, in RSSI x 64, taken while the app hears nothing and is not sending. 0: not measured yet.
 // - A quieter reading pulls it down by a quarter of the gap.
 // - A reading less than 20 raw (10 dB) above it lifts it by 1 raw every FLOOR_RISE_MS.
-// - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS without one reading
-//   below that line: then the floor is the weakest of them, at most FLOOR_MAX raw. That corrects a first reading or a dip
-//   that left it too low (the weakest of them is within a few seconds of the real idle level), and a long signal cannot
-//   lift it above FLOOR_MAX (-85 dBm, busy from -75 dBm).
+// - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS (20 s) without one
+//   reading below that line: then the floor is the weakest of them. That corrects a first reading or a dip that left
+//   it too low, and it takes 20 s, so a QSO of a few seconds is never taken for noise. A steady carrier up to
+//   FLOOR_MAX + 19 raw is absorbed after those 20 s.
+// - The floor never goes above FLOOR_MAX (150 raw, -85 dBm, busy from -75 dBm) on any path: the first reading, the
+//   slow rise and the re-seed.
 // The floor is meant to sit a little under the mean noise, which the 10 dB margin covers.
 #define FLOOR_RISE_MS   3000u
-#define FLOOR_RESEED_MS 3000u
+#define FLOOR_RESEED_MS 20000u
 #define FLOOR_MAX       150u
 static void floor_learn(void)
 {
 	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
 
 	if (!s_floor) {
-		s_floor = r;
+		s_floor = r > FLOOR_MAX * 64u ? (uint16_t)(FLOOR_MAX * 64u) : r;
 		return;
 	}
 	if (r >= s_floor + BUSY_OVER * 64u) {
@@ -448,7 +450,8 @@ static void floor_learn(void)
 		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
 		if (s_up_ms >= FLOOR_RISE_MS) {
 			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
-			s_floor = (uint16_t)(s_floor + 64u);
+			if (s_floor < FLOOR_MAX * 64u)
+				s_floor = (uint16_t)(s_floor + 64u);
 		}
 	}
 }
