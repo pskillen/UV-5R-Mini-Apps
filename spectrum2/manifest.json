@@ -1,11 +1,11 @@
 {
-  "name": "SPECTRUM2",
-  "title": "Spectrum2",
-  "version": "0.4",
+  "name": "ENH SPECTRUM",
+  "title": "Enhanced Spectrum",
+  "version": "0.5",
   "category": "Tools",
   "description": "The UV-K5 spectrum: 16 to 128 columns, the squelch level yours, the peak kept and heard.",
   "system": "1.0.18",
   "source": "spectrum2.c",
   "picture": "spectrum2.png",
-  "news": "The squelch arrows are the right way round: F+UP raises the squelch, F+DOWN lowers it"
+  "news": "Renamed from Spectrum2 to Enhanced Spectrum"
 }

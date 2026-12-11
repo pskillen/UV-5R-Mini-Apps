@@ -1,4 +1,4 @@
-/* Open-UV5R-Mini: SPECTRUM2, after the UV-K5 spectrum (fagci's, as in F4HWN's firmware).
+/* Open-UV5R-Mini: ENH SPECTRUM, after the UV-K5 spectrum (fagci's, as in F4HWN's firmware).
  *
  * The same app as on the UV-K5: a sweep of 16, 32, 64 or 128 frequencies one scan step apart, centred on (or
  * starting at) the VFO's frequency, each measured with RADIO_ProbeRssi and drawn as a bar; 128 pixels wide, so a
@@ -1012,5 +1012,5 @@ static void leave(void)
 	RADIO_ProbeEnd();
 }
 
-USER_APP_FULL("SPECTRUM2", enter, key, tick, leave, true, false,
+USER_APP_FULL("ENH SPECTRUM", enter, key, tick, leave, true, false,
 	"UP/DN   MOVE BAND\n1 7     SCAN STEP\n2 8     MOVE STEP\n3 9     SCALE TOP\n4       COLUMNS\n5       TUNE BY NO\n0 MOD   6 LISTEN BW\n* SQUELCH- F+UP UP\n= STILL, = INFO", 0);

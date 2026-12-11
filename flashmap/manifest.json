@@ -1,0 +1,13 @@
+{
+  "name": "FLASHMAP",
+  "title": "Flash map",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "A read-only map of the radio's 2 MB external flash: every area with its address range, size and how much of it is blank, the apps on the shelf, and a hex or text dump of any of it.",
+  "system": "1.0.18",
+  "id": 30,
+  "source": "flashmap.c",
+  "picture": "flashmap.png",
+  "news": "New.",
+  "warning": "Experimental, read only."
+}
