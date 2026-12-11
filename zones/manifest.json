@@ -1,11 +1,11 @@
 {
   "name": "ZONES",
   "title": "Zones",
-  "version": "1.0",
+  "version": "2.0",
   "category": "Tools",
-  "description": "Puts each side in a zone from Codeplug Studio: UP, DOWN and the channel scan then stay inside it.",
+  "description": "Lists the zones on the selected side, and the channels in one of them. MENU puts that side in the zone.",
   "needs": "SYS_FEATURE_ZONE",
   "source": "zones.c",
   "picture": "zones.png",
-  "news": "First version. Needs the zone table written by Codeplug Studio."
+  "news": "2.0: the list is the selected side, titled SIDE A ZONE or SIDE B ZONE. V/M shows that zone's channels. No note after a pick."
 }
