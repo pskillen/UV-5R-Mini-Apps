@@ -36,7 +36,7 @@
 #define QUIET_MS   150u
 #define REPLY_RND  300u                  /* 0..300 ms more before a reply, so two receivers don't answer together */
 #define HOLD_MS    600u                  /* a reply waits this long for a quiet channel, then goes anyway */
-#define REPLY_OLD  3500u                 /* older than this, the sender has given up on it: REPLY_MS + REPLY_RND + HOLD_MS + two missing parts */
+#define REPLY_OLD  3500u                 /* a reply still waiting at this age is dropped: only three missing parts reach it */
 #define WAIT_MS    1700u
 #define BUSY_MAX   5000u
 #define BUSY_RAW   120u                  /* RSSI, -100 dBm: busy is never below this */
@@ -307,22 +307,56 @@ static void settle(TextCore_t *t, uint8_t state)
 
 bool TC_Idle(const TextCore_t *t) { return !t->waiting && !t->re_ms; }
 
-/* This radio's noise floor, in RSSI x 64: it falls quickly to a quieter reading and rises by 1/64 of a step per tick toward a louder
- * one, and a reading well above it (a signal) is left out. Taken while the app hears nothing and is not sending. The
- * floor sits a little under the mean noise, which the 10 dB margin covers. 0: not measured yet. */
-static uint16_t s_floor;
+/* This radio's noise floor, in RSSI x 64, taken while the app hears nothing and is not sending. 0: not measured yet.
+ * - A quieter reading pulls it down by a quarter of the gap.
+ * - A reading less than 20 raw (10 dB) above it lifts it by 1 raw every FLOOR_RISE_MS.
+ * - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS without one reading
+ *   below that line: then the floor is the weakest of them, at most FLOOR_MAX raw. That corrects a first reading or a dip
+ *   that left it too low (the weakest of them is within a few seconds of the real idle level), and a long signal
+ *   cannot lift it above FLOOR_MAX (-85 dBm, busy from -75 dBm).
+ * The floor is meant to sit a little under the mean noise, which the 10 dB margin covers. */
+#define FLOOR_RISE_MS   3000u
+#define FLOOR_RESEED_MS 3000u
+#define FLOOR_MAX       150u
+static uint16_t s_floor, s_up_ms, s_over_ms, s_over_min;
 static uint16_t s_hold;                  /* ms the reply in hand has waited for a quiet channel */
+
+static void floor_reset(void)
+{
+	s_floor = s_up_ms = s_over_ms = s_hold = 0;
+}
 
 static void floor_learn(void)
 {
 	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
 
-	if (!s_floor)
+	if (!s_floor) {
 		s_floor = r;
-	else if (r < s_floor)
+		return;
+	}
+	if (r >= s_floor + BUSY_OVER * 64u) {
+		if (!s_over_ms || r < s_over_min)
+			s_over_min = r;
+		s_over_ms = (uint16_t)(s_over_ms + APP_TICK_MS);
+		if (s_over_ms >= FLOOR_RESEED_MS) {
+			if (s_over_min > FLOOR_MAX * 64u)
+				s_over_min = (uint16_t)(FLOOR_MAX * 64u);
+			if (s_over_min > s_floor)
+				s_floor = s_over_min;
+			s_over_ms = 0;
+		}
+		return;
+	}
+	s_over_ms = 0;
+	if (r < s_floor)
 		s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
-	else if (r < s_floor + BUSY_OVER * 64u)
-		s_floor = (uint16_t)(s_floor + 1u);
+	else {
+		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
+		if (s_up_ms >= FLOOR_RISE_MS) {
+			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
+			s_floor = (uint16_t)(s_floor + 64u);
+		}
+	}
 }
 
 static bool busy_air(void)
@@ -740,7 +774,7 @@ static bool     s_held;
 
 void TC_Enter(TextCore_t *t)
 {
-	s_floor = s_hold = 0;
+	floor_reset();
 	APP_OwnSide();
 	if (!s_held) {
 		s_rx_tone = gVfo.rx_tone;
