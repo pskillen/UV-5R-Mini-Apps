@@ -7,5 +7,5 @@
   "needs": "SYS_FEATURE_ZONE",
   "source": "zones.c",
   "picture": "zones.png",
-  "news": "2.0: the list is the selected side, titled SIDE A ZONE or SIDE B ZONE. V/M shows that zone's channels. No note after a pick."
+  "news": "2.0: lists the selected side's zones, titled SIDE A ZONE or SIDE B ZONE. MENU puts that side in the zone. V/M lists the zone's channels."
 }
