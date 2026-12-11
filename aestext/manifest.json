@@ -7,6 +7,6 @@
   "source": "aestext.c",
   "picture": "aestext.png",
   "needs": "APP_Background",
-  "news": "2.6: a message you send is answered even when the other radio's channel is a little noisy (not tried on a radio). 2.5: The microphone is off on NRFB radios too while it sends.",
+  "news": "2.6: a radio's own noise no longer counts as a busy channel, so an answer is held back less often (not tried on a radio). 2.5: The microphone is off on NRFB radios too while it sends.",
   "warning": "Research mode only. Do not use it without a dummy load."
 }

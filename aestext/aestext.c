@@ -36,7 +36,6 @@
 #define BUSY_RAW 120u                 // RSSI, -100 dBm: somebody is there, never less than this
 #define BUSY_OVER 20u                 // ... and at least this far (10 dB) above the radio's own noise floor
 #define HOLD_MS  600u                 // a reply waits this long for a quiet channel, then goes anyway
-#define REPLY_RND 900u                // a reply starts 250 + 0..899 + 600 ms (hold) after the packet; the sender waits 2250 ms or more
 #define LISTEN_MS 300u                // the channel is quiet this long before a transmission
 
 typedef struct { uint8_t state, from, id, srv, ch; bool fresh; char text[FULL + 1]; } Msg_t;
@@ -97,7 +96,6 @@ static char        s_heard_name[NAME_LEN + 1];
 static uint8_t     s_re_to, s_re_id, s_re_srv, s_re_ch;
 static uint16_t    s_re_ms, s_re_old, s_hold;
 static uint16_t    s_floor, s_up_ms, s_over_ms, s_over_min;   // this radio's noise floor, RSSI x 64 (0: not measured yet), and how it is learned
-static bool        s_no_listen;               // the reply in hand: its wait is over, so it does not listen again first
 // a message coming in
 static uint8_t     s_in_from, s_in_id, s_in_have, s_in_total, s_in_srv, s_in_ch;
 // the last ones taken, so that one sent again is answered but not shown again
@@ -485,7 +483,7 @@ static const char *chan_tx(void)              // 0: on the air, on the channel; 
 	why = RADIO_TxRefusal();
 	if (why)
 		return why;
-	if (!s_no_listen && !channel_clear())
+	if (!channel_clear())
 		return BUSY;
 	if (!RADIO_StartTx()) {                   // every transmit check applies
 		why = RADIO_TxRefusal();
@@ -971,7 +969,7 @@ answer:
 	s_re_id = k->id;
 	s_re_srv = (uint8_t)srv;
 	s_re_ch = (uint8_t)ch;
-	s_re_ms = (uint16_t)(REPLY_MS + rnd() % REPLY_RND + (s_air_ms + 50u) * (k->total - 1u - k->part));
+	s_re_ms = (uint16_t)(REPLY_MS + SPREAD + (s_air_ms + 50u) * (k->total - 1u - k->part));
 	s_re_old = 0;
 	s_hold = 0;
 }
@@ -1007,10 +1005,8 @@ static void reply(void)
 	Put(k.text, gRadioName);
 	// W->pkt holds the message on its way: the answer is made in the receive buffer, which is free now
 	seal(&k, s_re_srv, s_re_ch, (uint8_t *)s_rx);
-	s_no_listen = true;                           // the wait and the hold are over: send now
 	if (transmit((const uint8_t *)s_rx, 1) == BUSY)
 		s_re_ms = (uint16_t)BACKOFF;                  // later, while it is not too old
-	s_no_listen = false;
 }
 
 static void run(void)
