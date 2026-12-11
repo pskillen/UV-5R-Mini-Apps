@@ -7,6 +7,6 @@
   "source": "aestext.c",
   "picture": "aestext.png",
   "needs": "APP_Background",
-  "news": "2.6: acks are sent on a real radio's noise floor. 2.5: The microphone is off on NRFB radios too while it sends.",
+  "news": "2.6: a message you send is answered even when the other radio's channel is a little noisy (not tried on a radio). 2.5: The microphone is off on NRFB radios too while it sends.",
   "warning": "Research mode only. Do not use it without a dummy load."
 }
