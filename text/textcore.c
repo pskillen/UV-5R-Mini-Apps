@@ -34,10 +34,13 @@
 #define REPLY_MS   250u
 #define PART_MS    1000u
 #define QUIET_MS   150u
-#define REPLY_OLD  3000u
+#define REPLY_RND  300u                  /* 0..300 ms more before a reply, so two receivers don't answer together */
+#define HOLD_MS    600u                  /* a reply waits this long for a quiet channel, then goes anyway */
+#define REPLY_OLD  3500u                 /* a reply still waiting at this age is dropped: only three missing parts reach it */
 #define WAIT_MS    1700u
 #define BUSY_MAX   5000u
-#define BUSY_RAW   120u                  /* RSSI, -100 dBm */
+#define BUSY_RAW   120u                  /* RSSI, -100 dBm: busy is never below this */
+#define BUSY_OVER  20u                   /* busy is this far (10 dB) above the radio's own noise floor */
 #define TRIES      8u
 #define OFF_MAX    1200
 
@@ -304,7 +307,79 @@ static void settle(TextCore_t *t, uint8_t state)
 
 bool TC_Idle(const TextCore_t *t) { return !t->waiting && !t->re_ms; }
 
-static bool busy_air(void) { return BK4819_GetRSSI() >= BUSY_RAW; }
+/* This radio's noise floor, in RSSI x 64, taken while the app hears nothing and is not sending. 0: not measured yet.
+ * - A quieter reading pulls it down by a quarter of the gap.
+ * - Every tick that is not 20 raw (10 dB) above it adds to a clock in wall-clock ms, and the floor rises by 1 raw
+ *   every FLOOR_RISE_MS, so a low floor always climbs back.
+ * - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS (20 s) without
+ *   FLOOR_LOW_MS (1 s) of readings below that line in a row: then the floor is the weakest of them. A stray low reading
+ *   does not restart the 20 s. That corrects a first reading or a dip that left it too low, and it takes 20 s, so a
+ *   QSO of a few seconds is never taken for noise. A steady carrier up to FLOOR_MAX + 19 raw is mostly absorbed after
+ *   those 20 s.
+ * - The floor never goes above FLOOR_MAX (150 raw, -85 dBm, busy from -75 dBm) on any path: the first reading, the
+ *   slow rise and the re-seed.
+ * The floor is meant to sit a little under the mean noise, which the 10 dB margin covers. */
+#define FLOOR_RISE_MS   3000u
+#define FLOOR_RESEED_MS 20000u
+#define FLOOR_LOW_MS    1000u
+#define FLOOR_MAX       150u
+static uint16_t s_floor, s_up_ms, s_over_ms, s_over_min, s_low_ms;
+static uint16_t s_hold;                  /* ms the reply in hand has waited for a quiet channel */
+
+static void floor_reset(void)
+{
+	s_floor = s_up_ms = s_over_ms = s_low_ms = s_hold = 0;
+}
+
+static void floor_learn(void)
+{
+	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
+	bool over;
+
+	if (!s_floor) {
+		s_floor = r > FLOOR_MAX * 64u ? (uint16_t)(FLOOR_MAX * 64u) : r;
+		return;
+	}
+	over = r >= s_floor + BUSY_OVER * 64u;
+	if (!over) {
+		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
+		if (s_up_ms >= FLOOR_RISE_MS) {
+			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
+			if (s_floor + 64u <= FLOOR_MAX * 64u)
+				s_floor = (uint16_t)(s_floor + 64u);
+		}
+		over = r >= s_floor + BUSY_OVER * 64u;
+	}
+	if (over) {
+		s_low_ms = 0;
+		if (!s_over_ms || r < s_over_min)
+			s_over_min = r;
+	} else {
+		if (s_low_ms < FLOOR_LOW_MS)
+			s_low_ms = (uint16_t)(s_low_ms + APP_TICK_MS);
+		if (s_low_ms >= FLOOR_LOW_MS)
+			s_over_ms = 0;
+		if (r < s_floor)
+			s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
+	}
+	if (over || s_over_ms) {
+		s_over_ms = (uint16_t)(s_over_ms + APP_TICK_MS);
+		if (s_over_ms >= FLOOR_RESEED_MS) {
+			if (s_over_min > FLOOR_MAX * 64u)
+				s_over_min = (uint16_t)(FLOOR_MAX * 64u);
+			if (s_over_min > s_floor)
+				s_floor = s_over_min;
+			s_over_ms = 0;
+		}
+	}
+}
+
+static bool busy_air(void)
+{
+	uint16_t lim = (uint16_t)(s_floor / 64u + BUSY_OVER);
+
+	return BK4819_GetRSSI() >= (lim > BUSY_RAW ? lim : BUSY_RAW);
+}
 
 /* the parts sent, or sent again */
 static void send_now(TextCore_t *t)
@@ -415,6 +490,16 @@ static void send(TextCore_t *t, const char *text)
 	send_now(t);
 }
 
+/* when the reply goes: REPLY_MS and a random part after the last word (a second for each part still missing), then up
+ * to HOLD_MS more for a quiet channel. The sender listens from 1.7 s after its key-up, and the reply starts at most
+ * 250 + 300 + 600 ms (plus one tick) after it, so the answer is under way when the sender's wait ends. */
+static void arm_reply(TextCore_t *t, const TxtPkt_t *k)
+{
+	t->re_ms = (uint16_t)(REPLY_MS + TC_Random() % (REPLY_RND + 1u) + PART_MS * (k->total - 1u - k->part));
+	t->re_old = 0;
+	s_hold = 0;
+}
+
 static void got(TextCore_t *t, const TxtPkt_t *k)
 {
 	unsigned i, n = 0;
@@ -433,8 +518,7 @@ static void got(TextCore_t *t, const TxtPkt_t *k)
 	t->re_id = k->id;
 	for (i = 0; i < 4u; i++)
 		if (t->seen_id[i] == k->id && t->seen_from[i] == k->from) {
-			t->re_ms = (uint16_t)(REPLY_MS + PART_MS * (k->total - 1u - k->part));
-			t->re_old = 0;
+			arm_reply(t, k);
 			return;
 		}
 	if (k->from != t->in_from || k->id != t->in_id || k->total != t->in_total) {
@@ -455,8 +539,7 @@ static void got(TextCore_t *t, const TxtPkt_t *k)
 	t->seen_from[t->seen_at] = k->from;
 	t->seen_id[t->seen_at] = k->id;
 	t->seen_at = (uint8_t)((t->seen_at + 1u) & 3u);
-	t->re_ms = (uint16_t)(REPLY_MS + PART_MS * (k->total - 1u - k->part));
-	t->re_old = 0;
+	arm_reply(t, k);
 	add(t, TC_IN, k->id, b);
 }
 
@@ -509,13 +592,15 @@ void TC_Tick(TextCore_t *t)
 		t->redraw = true;
 	if (RADIO_State() == RADIO_TX || t->rx_on)
 		return;
+	floor_learn();
 	if (t->re_ms) {
 		t->re_old = (uint16_t)(t->re_old + APP_TICK_MS);
 		if (t->re_ms > APP_TICK_MS)
 			t->re_ms = (uint16_t)(t->re_ms - APP_TICK_MS);
-		else if (busy_air() && t->re_old < REPLY_OLD)
+		else if (busy_air() && s_hold < HOLD_MS) {
+			s_hold = (uint16_t)(s_hold + QUIET_MS);
 			t->re_ms = QUIET_MS;
-		else {
+		} else {
 			t->re_ms = 0;
 			if (t->re_old < REPLY_OLD)
 				reply(t);
@@ -704,6 +789,7 @@ static bool     s_held;
 
 void TC_Enter(TextCore_t *t)
 {
+	floor_reset();
 	APP_OwnSide();
 	if (!s_held) {
 		s_rx_tone = gVfo.rx_tone;
