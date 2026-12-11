@@ -33,7 +33,9 @@
 #define SHOWN    4                    // two rows each
 #define SEEN     16
 #define ASK      ((int)TXA_BODY / 2)  // messages one says it has
-#define BUSY_RAW 120u                 // RSSI, -100 dBm: somebody is there
+#define BUSY_RAW 120u                 // RSSI, -100 dBm: somebody is there, never less than this
+#define BUSY_OVER 20u                 // ... and at least this far (10 dB) above the radio's own noise floor
+#define HOLD_MS  600u                 // a reply waits this long for a quiet channel, then goes anyway
 #define LISTEN_MS 300u                // the channel is quiet this long before a transmission
 
 typedef struct { uint8_t state, from, id, srv, ch; bool fresh; char text[FULL + 1]; } Msg_t;
@@ -92,7 +94,8 @@ static uint8_t     s_heard, s_heard_by[6], s_heard_srv, s_heard_ch;
 static char        s_heard_name[NAME_LEN + 1];
 // the answer to send
 static uint8_t     s_re_to, s_re_id, s_re_srv, s_re_ch;
-static uint16_t    s_re_ms, s_re_old;
+static uint16_t    s_re_ms, s_re_old, s_hold;
+static uint16_t    s_floor;                   // this radio's noise floor, RSSI x 64; 0: not measured yet
 // a message coming in
 static uint8_t     s_in_from, s_in_id, s_in_have, s_in_total, s_in_srv, s_in_ch;
 // the last ones taken, so that one sent again is answered but not shown again
@@ -405,10 +408,27 @@ static bool tx_wait(void)
 	return false;
 }
 
-// somebody on the channel: the signal's strength, or the chip's own squelch
+// The noise floor: it falls quickly to a quieter reading and rises 1/64 of a step per tick toward a louder one, and a
+// reading well above it (a signal) is left out. Taken while the app hears nothing and is not sending. It sits a little under
+// the mean noise, which the 10 dB margin covers.
+static void floor_learn(void)
+{
+	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
+
+	if (!s_floor)
+		s_floor = r;
+	else if (r < s_floor)
+		s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
+	else if (r < s_floor + BUSY_OVER * 64u)
+		s_floor = (uint16_t)(s_floor + 1u);
+}
+
+// somebody on the channel: the signal's strength above the floor, or the chip's own squelch
 static bool carrier(void)
 {
-	return BK4819_GetRSSI() >= BUSY_RAW || (BK4819_ReadRegister(BK4819_REG_0C) & 2u);
+	uint16_t lim = (uint16_t)(s_floor / 64u + BUSY_OVER);
+
+	return BK4819_GetRSSI() >= (lim > BUSY_RAW ? lim : BUSY_RAW) || (BK4819_ReadRegister(BK4819_REG_0C) & 2u);
 }
 
 static bool channel_clear(void)               // quiet all the while we listen
@@ -921,6 +941,7 @@ answer:
 	s_re_ch = (uint8_t)ch;
 	s_re_ms = (uint16_t)(REPLY_MS + SPREAD + (s_air_ms + 50u) * (k->total - 1u - k->part));
 	s_re_old = 0;
+	s_hold = 0;
 }
 
 static void packet(void)                      // whose is it?
@@ -977,12 +998,15 @@ static void run(void)
 	}
 	if (RADIO_State() == RADIO_TX || s_rx_on)
 		return;
+	floor_learn();
 	if (s_re_ms) {
 		s_re_old = (uint16_t)(s_re_old + APP_TICK_MS);
 		if (s_re_ms > APP_TICK_MS)
 			s_re_ms = (uint16_t)(s_re_ms - APP_TICK_MS);
-		else if (carrier() && s_re_old < OLD)
-			s_re_ms = (uint16_t)BACKOFF;
+		else if (carrier() && s_hold < HOLD_MS) {
+			s_hold = (uint16_t)(s_hold + QUIET_MS);
+			s_re_ms = QUIET_MS;
+		}
 		else {
 			s_re_ms = 0;
 			if (s_re_old < OLD)
