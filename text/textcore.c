@@ -309,36 +309,60 @@ bool TC_Idle(const TextCore_t *t) { return !t->waiting && !t->re_ms; }
 
 /* This radio's noise floor, in RSSI x 64, taken while the app hears nothing and is not sending. 0: not measured yet.
  * - A quieter reading pulls it down by a quarter of the gap.
- * - A reading less than 20 raw (10 dB) above it lifts it by 1 raw every FLOOR_RISE_MS.
- * - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS (20 s) without one
- *   reading below that line: then the floor is the weakest of them. That corrects a first reading or a dip that left
- *   it too low, and it takes 20 s, so a QSO of a few seconds is never taken for noise. A steady carrier up to
- *   FLOOR_MAX + 19 raw is absorbed after those 20 s.
+ * - Every tick that is not 20 raw (10 dB) above it adds to a clock in wall-clock ms, and the floor rises by 1 raw
+ *   every FLOOR_RISE_MS, so a low floor always climbs back.
+ * - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS (20 s) without
+ *   FLOOR_LOW_MS (1 s) of readings below that line in a row: then the floor is the weakest of them. A stray low reading
+ *   does not restart the 20 s. That corrects a first reading or a dip that left it too low, and it takes 20 s, so a
+ *   QSO of a few seconds is never taken for noise. A steady carrier up to FLOOR_MAX + 19 raw is mostly absorbed after
+ *   those 20 s.
  * - The floor never goes above FLOOR_MAX (150 raw, -85 dBm, busy from -75 dBm) on any path: the first reading, the
  *   slow rise and the re-seed.
  * The floor is meant to sit a little under the mean noise, which the 10 dB margin covers. */
 #define FLOOR_RISE_MS   3000u
 #define FLOOR_RESEED_MS 20000u
+#define FLOOR_LOW_MS    1000u
 #define FLOOR_MAX       150u
-static uint16_t s_floor, s_up_ms, s_over_ms, s_over_min;
+static uint16_t s_floor, s_up_ms, s_over_ms, s_over_min, s_low_ms;
 static uint16_t s_hold;                  /* ms the reply in hand has waited for a quiet channel */
 
 static void floor_reset(void)
 {
-	s_floor = s_up_ms = s_over_ms = s_hold = 0;
+	s_floor = s_up_ms = s_over_ms = s_low_ms = s_hold = 0;
 }
 
 static void floor_learn(void)
 {
 	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
+	bool over;
 
 	if (!s_floor) {
 		s_floor = r > FLOOR_MAX * 64u ? (uint16_t)(FLOOR_MAX * 64u) : r;
 		return;
 	}
-	if (r >= s_floor + BUSY_OVER * 64u) {
+	over = r >= s_floor + BUSY_OVER * 64u;
+	if (!over) {
+		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
+		if (s_up_ms >= FLOOR_RISE_MS) {
+			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
+			if (s_floor + 64u <= FLOOR_MAX * 64u)
+				s_floor = (uint16_t)(s_floor + 64u);
+		}
+		over = r >= s_floor + BUSY_OVER * 64u;
+	}
+	if (over) {
+		s_low_ms = 0;
 		if (!s_over_ms || r < s_over_min)
 			s_over_min = r;
+	} else {
+		if (s_low_ms < FLOOR_LOW_MS)
+			s_low_ms = (uint16_t)(s_low_ms + APP_TICK_MS);
+		if (s_low_ms >= FLOOR_LOW_MS)
+			s_over_ms = 0;
+		if (r < s_floor)
+			s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
+	}
+	if (over || s_over_ms) {
 		s_over_ms = (uint16_t)(s_over_ms + APP_TICK_MS);
 		if (s_over_ms >= FLOOR_RESEED_MS) {
 			if (s_over_min > FLOOR_MAX * 64u)
@@ -346,18 +370,6 @@ static void floor_learn(void)
 			if (s_over_min > s_floor)
 				s_floor = s_over_min;
 			s_over_ms = 0;
-		}
-		return;
-	}
-	s_over_ms = 0;
-	if (r < s_floor)
-		s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
-	else {
-		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
-		if (s_up_ms >= FLOOR_RISE_MS) {
-			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
-			if (s_floor < FLOOR_MAX * 64u)
-				s_floor = (uint16_t)(s_floor + 64u);
 		}
 	}
 }
