@@ -36,6 +36,7 @@
 #define BUSY_RAW 120u                 // RSSI, -100 dBm: somebody is there, never less than this
 #define BUSY_OVER 20u                 // ... and at least this far (10 dB) above the radio's own noise floor
 #define HOLD_MS  600u                 // a reply waits this long for a quiet channel, then goes anyway
+#define REPLY_RND 900u                // a reply starts 250 + 0..899 + 600 ms (hold) after the packet; the sender waits 2250 ms or more
 #define LISTEN_MS 300u                // the channel is quiet this long before a transmission
 
 typedef struct { uint8_t state, from, id, srv, ch; bool fresh; char text[FULL + 1]; } Msg_t;
@@ -95,7 +96,8 @@ static char        s_heard_name[NAME_LEN + 1];
 // the answer to send
 static uint8_t     s_re_to, s_re_id, s_re_srv, s_re_ch;
 static uint16_t    s_re_ms, s_re_old, s_hold;
-static uint16_t    s_floor;                   // this radio's noise floor, RSSI x 64; 0: not measured yet
+static uint16_t    s_floor, s_up_ms, s_over_ms, s_over_min;   // this radio's noise floor, RSSI x 64 (0: not measured yet), and how it is learned
+static bool        s_no_listen;               // the reply in hand: its wait is over, so it does not listen again first
 // a message coming in
 static uint8_t     s_in_from, s_in_id, s_in_have, s_in_total, s_in_srv, s_in_ch;
 // the last ones taken, so that one sent again is answered but not shown again
@@ -185,6 +187,7 @@ static void chan_enter(void)
 {
 	Channel_t c;
 
+	s_floor = s_up_ms = s_over_ms = s_hold = 0;      // the new channel has its own noise
 	if (!CHANNEL_Load(s_cnum, &c))
 		return;
 	if (!s_onch) {
@@ -408,19 +411,48 @@ static bool tx_wait(void)
 	return false;
 }
 
-// The noise floor: it falls quickly to a quieter reading and rises 1/64 of a step per tick toward a louder one, and a
-// reading well above it (a signal) is left out. Taken while the app hears nothing and is not sending. It sits a little under
-// the mean noise, which the 10 dB margin covers.
+// This radio's noise floor, in RSSI x 64, taken while the app hears nothing and is not sending. 0: not measured yet.
+// - A quieter reading pulls it down by a quarter of the gap.
+// - A reading less than 20 raw (10 dB) above it lifts it by 1 raw every FLOOR_RISE_MS.
+// - Readings 20 raw or more above it are a signal and are left out, unless they last FLOOR_RESEED_MS without one reading
+//   below that line: then the floor is the weakest of them, at most FLOOR_MAX raw. That corrects a first reading or a dip
+//   that left it too low (the weakest of them is within a few seconds of the real idle level), and a long signal cannot
+//   lift it above FLOOR_MAX (-85 dBm, busy from -75 dBm).
+// The floor is meant to sit a little under the mean noise, which the 10 dB margin covers.
+#define FLOOR_RISE_MS   3000u
+#define FLOOR_RESEED_MS 3000u
+#define FLOOR_MAX       150u
 static void floor_learn(void)
 {
 	uint16_t r = (uint16_t)(BK4819_GetRSSI() * 64u);
 
-	if (!s_floor)
+	if (!s_floor) {
 		s_floor = r;
-	else if (r < s_floor)
+		return;
+	}
+	if (r >= s_floor + BUSY_OVER * 64u) {
+		if (!s_over_ms || r < s_over_min)
+			s_over_min = r;
+		s_over_ms = (uint16_t)(s_over_ms + APP_TICK_MS);
+		if (s_over_ms >= FLOOR_RESEED_MS) {
+			if (s_over_min > FLOOR_MAX * 64u)
+				s_over_min = (uint16_t)(FLOOR_MAX * 64u);
+			if (s_over_min > s_floor)
+				s_floor = s_over_min;
+			s_over_ms = 0;
+		}
+		return;
+	}
+	s_over_ms = 0;
+	if (r < s_floor)
 		s_floor = (uint16_t)(s_floor - (s_floor - r + 3u) / 4u);
-	else if (r < s_floor + BUSY_OVER * 64u)
-		s_floor = (uint16_t)(s_floor + 1u);
+	else {
+		s_up_ms = (uint16_t)(s_up_ms + APP_TICK_MS);
+		if (s_up_ms >= FLOOR_RISE_MS) {
+			s_up_ms = (uint16_t)(s_up_ms - FLOOR_RISE_MS);
+			s_floor = (uint16_t)(s_floor + 64u);
+		}
+	}
 }
 
 // somebody on the channel: the signal's strength above the floor, or the chip's own squelch
@@ -453,7 +485,7 @@ static const char *chan_tx(void)              // 0: on the air, on the channel; 
 	why = RADIO_TxRefusal();
 	if (why)
 		return why;
-	if (!channel_clear())
+	if (!s_no_listen && !channel_clear())
 		return BUSY;
 	if (!RADIO_StartTx()) {                   // every transmit check applies
 		why = RADIO_TxRefusal();
@@ -939,7 +971,7 @@ answer:
 	s_re_id = k->id;
 	s_re_srv = (uint8_t)srv;
 	s_re_ch = (uint8_t)ch;
-	s_re_ms = (uint16_t)(REPLY_MS + SPREAD + (s_air_ms + 50u) * (k->total - 1u - k->part));
+	s_re_ms = (uint16_t)(REPLY_MS + rnd() % REPLY_RND + (s_air_ms + 50u) * (k->total - 1u - k->part));
 	s_re_old = 0;
 	s_hold = 0;
 }
@@ -975,8 +1007,10 @@ static void reply(void)
 	Put(k.text, gRadioName);
 	// W->pkt holds the message on its way: the answer is made in the receive buffer, which is free now
 	seal(&k, s_re_srv, s_re_ch, (uint8_t *)s_rx);
+	s_no_listen = true;                           // the wait and the hold are over: send now
 	if (transmit((const uint8_t *)s_rx, 1) == BUSY)
 		s_re_ms = (uint16_t)BACKOFF;                  // later, while it is not too old
+	s_no_listen = false;
 }
 
 static void run(void)
@@ -1616,6 +1650,7 @@ static void enter(void)
 	W = (Work_t *)(void *)SCRATCH_Get(&len);
 	memset(W, 0, sizeof *W);
 	s_speed = 2;
+	s_floor = s_up_ms = s_over_ms = s_hold = 0;
 	s_cset = false;
 	s_onch = s_call = false;
 	s_cfreq = 0;
