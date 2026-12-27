@@ -1,7 +1,7 @@
 {
   "name": "CALC",
   "title": "Calc",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Tools",
   "description": "A calculator with eight digits. As on the PortaPack and the Flipper.",
   "source": "calc.c",

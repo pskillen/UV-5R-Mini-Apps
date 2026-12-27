@@ -1,7 +1,7 @@
 {
   "name": "SUB-GHZ",
   "title": "Sub-GHz",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Digital",
   "description": "Listens for 315 and 433 MHz remotes and reads their codes. Receive only.",
   "system": "1.0.18",

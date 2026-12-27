@@ -230,4 +230,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("BT SERIAL", enter, key, tick, leave, false, false,
-                                "MENU TYPE A LINE\n F 123/ABC * DEL\n MENU SENDS IT\n1 SEND PING\n2 SEND FREQUENCY\n5 PAIRING MODE\n9 REMOTE ON/OFF\n0 CLEAR\nEXIT BACK", 0);
+                                "MENU  TYPE/SEND\nF  123/ABC\n*  DELETE\n1  PING\n2  SEND FREQUENCY\n5  PAIRING MODE\n9  REMOTE ON/OFF\n0  CLEAR\nEXIT  BACK", 0);

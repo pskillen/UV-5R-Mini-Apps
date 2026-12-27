@@ -1,17 +1,17 @@
 {
   "name": "APRS",
   "title": "APRS",
-  "version": "1.5",
+  "version": "1.7",
   "category": "Digital",
-  "description": "Sends your position, lists the stations it hears, and sends and reads messages. Or set MODULATION to APRS: the main screen then shows each station it hears, takes messages and sends your beacon.",
+  "description": "Sends your position, lists the stations it hears, and sends and reads messages. A paired phone can also send position updates over Bluetooth LE ($GPS,lat,lon or NMEA $GPRMC/$GPGGA) while the app is open or in MODULATION=APRS; the static position stays the default. Or set MODULATION to APRS: the main screen shows each station heard, takes messages and sends your beacon.",
   "system": "1.0.22",
   "id": 6,
   "sources": [
     "aprs.c",
     "aprs_pkt.c"
   ],
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer).",
-  "warning": "Experimental.",
+  "news": "1.7: BLE GPS position updates from a paired phone.",
+  "warning": "Experimental. BLE GPS updates need a phone paired with the radio.",
   "needs": "APP_Background",
   "picture": "aprs.png"
 }

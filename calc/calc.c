@@ -165,4 +165,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("CALC", enter, key, tick, leave, "UP     +\nDOWN   -\nV/M    X\nA/B    /\n*      POINT\nMENU   =\n#      CLEAR\nEXIT   BACK, LEAVE");
+USER_APP("CALC", enter, key, tick, leave, "UP  +\nDOWN  -\nV/M  X\nA/B  /\n*  POINT\nMENU  =\n#  CLEAR\nEXIT  BACK/LEAVE");

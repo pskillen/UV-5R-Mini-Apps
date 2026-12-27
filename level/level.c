@@ -109,4 +109,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("LEVEL", enter, key, tick, leave, "1-4    KEEP AVERAGE\n0      FORGET THEM\nMENU   MEASURE AGAIN\nUP/DN  TUNE\nEXIT   LEAVE");
+USER_APP("LEVEL", enter, key, tick, leave, "1-4  KEEP AVERAGE\n0  FORGET THEM\nMENU #  MEASURE AGAIN\nUP/DN  TUNE\nEXIT  LEAVE");

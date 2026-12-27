@@ -1,7 +1,7 @@
 {
   "name": "MPT 1327",
   "title": "MPT 1327 (test)",
-  "version": "0.1",
+  "version": "0.2",
   "category": "Listen",
   "description": "Test: an MPT 1327 trunked system's control channel through the radio chip's own modem, no wire needed. Tune to the control channel, open the app and press MENU. It shows whether codewords come through, the system's number and the last messages. Receive only.",
   "system": "1.0.20",

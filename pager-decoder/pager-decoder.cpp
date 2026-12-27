@@ -20,7 +20,7 @@ extern "C" {                                             // the chip's header ha
 }
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "0.4"
+#define APP_VERSION "0.5"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "APP_ModeSay,gAppModeIdx,APP_Background"   // 1.0.12, and the mode and the big run slot (1.0.16, 1.0.18)
 
@@ -617,4 +617,4 @@ static void leave(void)
 }
 
 USER_APP_RX("PAGER", enter, key, tick, leave,
-            "POCSAG AND FLEX\nMENU LISTEN / STOP\nUP DN TUNE 4 6 PAGE\n1 BOTH 2 POC 3 FLEX\n7 CHIP RATE, NO WIRE\n# CLEAR  EXIT LEAVE\nFLEX NEEDS THE WIRE");
+            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1  BOTH\n2  POCSAG\n3  FLEX\n7  CHIP RATE\n#  CLEAR\nEXIT  STOP/LEAVE\nFLEX NEEDS THE WIRE");

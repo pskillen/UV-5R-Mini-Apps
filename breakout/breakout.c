@@ -225,4 +225,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("BREAKOUT", enter, key, tick, leave,
-	"4 6     PADDLE\nUP/DN   PADDLE\n5       SERVE\nMENU    PLAY AGAIN\nEXIT    LEAVE");
+	"4 6  PADDLE\nUP/DN  PADDLE\n5  SERVE\nMENU  SERVE/AGAIN\nEXIT  LEAVE");

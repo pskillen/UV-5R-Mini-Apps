@@ -1,0 +1,12 @@
+{
+  "name": "BEEP REPLY",
+  "title": "BEEP REPLY",
+  "version": "1.9",
+  "system": "1.0.12",
+  "author": "@rpersion",
+  "category": "Tools",
+  "description": "Responds with a call sign in Morse code, after receiving a signal from another radio. Good for measuring range.",
+  "source": "beep_reply.c",
+  "picture": "beep_reply.png",
+  "warning": "Experimental. Not tried on a radio. It transmits a call sign in Morse code after any signal it receives."
+}

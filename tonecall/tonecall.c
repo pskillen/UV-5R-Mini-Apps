@@ -93,4 +93,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("TONECALL", enter, key, tick, leave, "1-4    TONE\nMENU   SEND 1 SECOND\nUP/DN  TUNE\nEXIT   LEAVE");
+USER_APP("TONECALL", enter, key, tick, leave, "1-4  TONE\nMENU  SEND 1 SECOND\nUP/DN  TUNE\nANY KEY STOPS\nEXIT  LEAVE");

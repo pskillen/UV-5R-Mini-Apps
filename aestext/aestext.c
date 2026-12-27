@@ -362,6 +362,10 @@ static void rx_restart(void)
 	s_rx_n = 0;
 }
 
+/* The last requested frequency and the registers after the system applied its trim. */
+static uint32_t s_tuned;
+static uint16_t s_r38, s_r39;
+
 static void rx_arm(void)
 {
 	uint32_t f;
@@ -370,9 +374,11 @@ static void rx_arm(void)
 		return;
 	f = s_cfreq + (uint32_t)(s_offset / 10);
 
-	if (BK4819_ReadRegister(BK4819_REG_38) != (f & 0xFFFFu) || BK4819_ReadRegister(BK4819_REG_39) != f >> 16) {
-		BK4819_WriteRegister(BK4819_REG_38, (uint16_t)f);
-		BK4819_WriteRegister(BK4819_REG_39, (uint16_t)(f >> 16));
+	if (f != s_tuned || BK4819_ReadRegister(BK4819_REG_38) != s_r38 || BK4819_ReadRegister(BK4819_REG_39) != s_r39) {
+		BK4819_SetFrequency(f);
+		s_tuned = f;
+		s_r38 = BK4819_ReadRegister(BK4819_REG_38);
+		s_r39 = BK4819_ReadRegister(BK4819_REG_39);
 		BK4819_WriteRegister(BK4819_REG_30, 0x0000);
 		BK4819_WriteRegister(BK4819_REG_30, 0xBFF1);
 	}
@@ -1681,4 +1687,4 @@ static void leave(void)
 		memset(W, 0, sizeof *W);
 }
 
-USER_APP_RX("AES TEXT", enter, key, tick, leave, "DUMMY LOAD ONLY\n1  WRITE\n3  SETTINGS\n4  GET MISSED ONES\n*  THE NEXT UNREAD\n0  CLEAR, OR LEAVE THE\n   SERVER IN THE LIST\n0-9 A CHANNEL");
+USER_APP_RX("AES TEXT", enter, key, tick, leave, "DUMMY LOAD ONLY\n1  WRITE\n3  SETTINGS\n4  GET MISSED\n*  NEXT UNREAD\n0  CLEAR CHAT\n0  LEAVE SERVER\nMENU  OPEN CHANNEL\nUP/DN  PICK\n0-9  A CHANNEL\nEXIT  BACK/LEAVE");

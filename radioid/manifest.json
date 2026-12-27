@@ -1,0 +1,11 @@
+{
+  "name": "RADIO ID",
+  "title": "Radio ID",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "Shows the 32-byte per-radio record the factory wrote at the end of the stock data area, for both radio kinds, read only. The stock firmware's hardware version is text inside the stock app, which Open replaces, so this record is what is left to compare radios by.",
+  "source": "radioid.c",
+  "picture": "radioid.png",
+  "news": "New.",
+  "warning": "Read only."
+}

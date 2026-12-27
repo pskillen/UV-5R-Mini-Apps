@@ -14,7 +14,7 @@
 #include "radio/radio.h"
 #include "mptdec.h"
 
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.2"
 
 #define FULL_WORDS 4u
 #define TAIL_MS    300u
@@ -290,4 +290,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("MPT 1327", enter, key, tick, leave,
-            "TUNE TO THE CONTROL\n CHANNEL FIRST\nMENU  LISTEN / STOP\nEXIT  LEAVE\nNO WIRE NEEDED:\n THE CHIP'S MODEM");
+            "TUNE TO ITS CONTROL\nCHANNEL FIRST\nMENU  LISTEN/STOP\nNO WIRE NEEDED\nTHE CHIP'S MODEM\nEXIT  LEAVE");

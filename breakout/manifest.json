@@ -1,7 +1,7 @@
 {
   "name": "BREAKOUT",
   "title": "Breakout",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Games",
   "description": "Break the bricks with a ball and a paddle. Calls keep coming through underneath.",
   "source": "breakout.c",

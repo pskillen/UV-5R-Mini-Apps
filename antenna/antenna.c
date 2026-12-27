@@ -107,4 +107,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("ANTENNA", enter, key, tick, leave,
-	"0-9     FREQUENCY\n        MHZ, THEN KHZ\n*       WIRE 95%\n        COAX 66%\n        FREE SPACE 100%\nEXIT    LEAVE");
+	"0-9  FREQUENCY\nMHZ THEN KHZ\n*  WIRE 95%\nCOAX 66%\nFREE SPACE 100%\nMENU  USE IT\nEXIT  LEAVE");

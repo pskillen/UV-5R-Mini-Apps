@@ -152,4 +152,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("BT BEACON", enter, key, tick, leave, false, false,
-                                "1 NAME 2 IBEACON\n3 URL\nMENU START/STOP\nUP/DOWN INTERVAL\nEXIT BACK", 0);
+                                "1  NAME\n2  IBEACON\n3  URL\nMENU  START/STOP\nUP/DN  INTERVAL\nEXIT  BACK", 0);

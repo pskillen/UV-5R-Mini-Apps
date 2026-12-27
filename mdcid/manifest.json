@@ -1,7 +1,7 @@
 {
   "name": "MDC ID",
   "title": "MDC ID",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Digital",
   "description": "Shows the MDC1200 number a radio sends with PTT. Known from the RT-880 and UV-K5 firmwares. Receive only.",
   "source": "mdcid.c",

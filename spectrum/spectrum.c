@@ -309,4 +309,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("SPECTRUM", enter, key, tick, leave, true, false, "UP/DN   MOVE\n0-9     FREQUENCY\n* F+DN  STEP SMALLER\nF+UP    STEP BIGGER\n=       FREEZE\nMENU    TUNE THERE\nPTT     TX AT CENTRE\nEXIT    LEAVE", 0);
+USER_APP_FULL("SPECTRUM", enter, key, tick, leave, true, false, "UP/DN  MOVE\n0-9  FREQUENCY\n*  STEP SMALLER\n#  STEP BIGGER\n=  FREEZE\nMENU  TUNE THERE\nPTT  TX AT CENTRE\nEXIT  LEAVE/SWEEP", 0);

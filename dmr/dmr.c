@@ -10,8 +10,11 @@
 // memory channels (so put the site's frequencies there), and remembers while it is open; a Tier III grant may also say it.
 // From the PC (radiomon `!app ...`; the radio does nothing else meanwhile):
 //   f F       listen on F (10 Hz units)                 x   stop            l SEC  decode that long (up to 40)     s  the totals
+// The screen says how long ago the last call in each slot was, and how the last voice came in: GOOD, FAIR or WEAK, and how many percent
+// of its protected bits were wrong.
 //   m         the text messages                         o   the voice on the speaker on / off (on at the start)
-#define APP_VERSION "1.1"
+//   p         voice frames to the PC as they come (@a slot, 72 bits in hex), on / off; never those of an encrypted call
+#define APP_VERSION "1.6"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "APP_ModeSay"                          // who talks, on the main screen (system 1.0.12)
 #include "app/userapp.h"
@@ -28,8 +31,9 @@ void free(void *p);
 
 // voice: frames queued as they come, made into sound one at a time between the decoder's turns, the sound kept here and handed
 // to the system's DAC queue (64 ms) as it empties
-#define VQ      24u
+#define VQ      48u                                      // almost a second
 #define PCMN    2048u                                    // samples kept, 256 ms
+#define LEAD    1360u                                     // 170 ms made before the speaker starts
 #define LINE    (-112)                                   // dBm: the scan waits to decode only on channels over this
 #define NONE    2u
 #define NLOG    4u                                       // text messages kept
@@ -39,13 +43,15 @@ enum { HOME, HUNT, CALL };                               // following: on the co
 typedef struct { uint16_t ch; uint32_t f; } Chan_t;
 
 static void    *s_rx, *s_vroom;
-static uint8_t (*s_vq)[9];
+static uint8_t (*s_vq)[AVOICE_BITS];
 static int16_t  *s_pcm;
-static uint32_t s_vin, s_vout, s_pin, s_pout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
-static bool     s_play = true, s_sound;
+static volatile uint32_t s_pin, s_pout;                   // the sound made, and gone on to the DAC (feed(), in the interrupt)
+static volatile bool s_feed;
+static uint32_t s_vin, s_vout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
+static bool     s_play = true, s_sound, s_hold, s_stream;
 static uint8_t  s_want;                                  // the slot to hear: 0 either, 1, 2
 static uint8_t  s_cur = NONE;                            // the decoder's track now heard
-static uint32_t s_cur_ms;
+static uint32_t s_cur_ms, s_got_ms;                      // the last frame of the slot heard; of any it queued
 
 static uint16_t s_keep2b, s_keep43, s_keep48;
 static bool     s_on, s_run, s_scan, s_vmode;
@@ -83,7 +89,7 @@ static bool same(uint32_t dst)                           // Capacity Plus names 
 }
 
 // ---- what the decoder hands over ----
-void DMR_Voice(unsigned t, const uint8_t bits[9])
+void DMR_Voice(unsigned t, const uint8_t *bits)
 {
 	const DmrSlot_t *o = &gDmr.t[t];
 
@@ -101,32 +107,39 @@ void DMR_Voice(unsigned t, const uint8_t bits[9])
 		AVOICE_Reset(s_vroom);
 	}
 	s_cur_ms = ms();
+	if (s_stream) {
+		static const char H[] = "0123456789ABCDEF";
+		char b[56], *q = PutInt(Put(b, "@a "), o->slot);
+		*q++ = ' ';
+		for (unsigned i = 0; i < AVOICE_BITS; i++) {
+			*q++ = H[bits[i] >> 4];
+			*q++ = H[bits[i] & 15u];
+		}
+		*q = 0;
+		MON_Line(b);
+	}
 	if (s_vin - s_vout < VQ) {
-		for (unsigned i = 0; i < 9u; i++)
+		for (unsigned i = 0; i < AVOICE_BITS; i++)
 			s_vq[s_vin % VQ][i] = bits[i];
 		s_vin++;
-	} else
+		s_got_ms = s_cur_ms;
+	} else {
 		s_vlost++;
+		if (s_stream) {                                  // why the sound does not empty it
+			char b[80], *q = PutInt(Put(b, "@l pcm "), (int)(s_pin - s_pout));
+			q = PutInt(Put(q, " dac "), (int)FMRX_PcmQueued());
+			q = PutInt(Put(q, " sound "), s_sound);
+			PutInt(Put(q, " hold "), s_hold);
+			MON_Line(b);
+		}
+	}
 }
 
-static void sound(void)                                  // one voice frame into sound if there is room; the sound on to the DAC
+// The sound on to the system's DAC queue, in the wire's interrupt: that queue is 64 ms, and a turn of the main loop is longer in a
+// busy call (the speaker ran dry and frames were dropped: one NRF radio, 2026-12-26). play() says when.
+static void feed(void)
 {
-	if (s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u) {
-		int16_t out[160];
-		uint32_t t = SYSTEM_Raw(), us;
-
-		AVOICE_Frame(s_vq[s_vout++ % VQ], out);
-		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
-		s_vus_sum += us;
-		if (us > s_vus_max)
-			s_vus_max = us;
-		s_nvoice++;
-		if (!s_sound)
-			s_sound = FMRX_PcmStart();
-		for (unsigned i = 0; i < 160u; i++)
-			s_pcm[s_pin++ % PCMN] = out[i];
-	}
-	while (s_sound && s_pout != s_pin) {
+	while (s_pout != s_pin) {
 		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
 		if (k > PCMN - at)
 			k = PCMN - at;
@@ -137,10 +150,54 @@ static void sound(void)                                  // one voice frame into
 	}
 }
 
+// The sound on to the DAC, with a head start: frames come in bunches (three every 60 ms), so without some in hand
+// the speaker runs dry before each bunch and the voice is chopped. LEAD samples are made first, and again whenever it ran dry.
+static void play(void)
+{
+	uint32_t have = s_pin - s_pout;
+
+	if (!s_sound || (!have && FMRX_PcmQueued() == 0u))
+		s_hold = true, s_feed = false;
+	if (s_hold) {
+		if (!have || (have < LEAD && (s_vout != s_vin || ms() - s_got_ms < 150u)))
+			return;                                      // more of the call is still to come
+		if (!s_sound)
+			s_sound = FMRX_PcmStart();
+		if (!s_sound)
+			return;
+		s_hold = false;
+	}
+	s_feed = WIRE_On();
+	if (!s_feed)                                         // no interrupt to do it
+		feed();
+}
+
+// Voice frames into sound while there is room: up to three a turn, eight once more than six wait (in a busy call a turn takes
+// 60 ms and more; one a turn was too few once it took longer than a frame's 20 ms). The sound then on to the DAC.
+static void sound(void)
+{
+	for (unsigned done = 0; done < (s_vin - s_vout > 6u ? 8u : 3u) && s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u; done++) {
+		int16_t out[160];
+		uint32_t t = SYSTEM_Raw(), us;
+
+		AVOICE_Frame(s_vq[s_vout++ % VQ], out);
+		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
+		s_vus_sum += us;
+		if (us > s_vus_max)
+			s_vus_max = us;
+		s_nvoice++;
+		for (unsigned i = 0; i < 160u; i++)
+			s_pcm[(s_pin + i) % PCMN] = out[i];
+		s_pin += 160u;
+		DMR_Poll();                                      // the signal read between: a frame takes 10 ms
+	}
+	play();
+}
+
 static void sound_end(void)                              // the amplifier off once what was made has played, and nothing new came
 {
 	if (s_sound && s_vout == s_vin && s_pout == s_pin && FMRX_PcmQueued() == 0u && ms() - s_cur_ms > 300u) {
-		FMRX_PcmStop();
+		s_feed = false, FMRX_PcmStop();
 		s_sound = false;
 	}
 }
@@ -148,14 +205,17 @@ static void sound_end(void)                              // the amplifier off on
 static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt
 {
 	DMR_Push(x, n);
+	if (s_feed)
+		feed();
 }
 
 static bool buffers(void)
 {
 	s_rx = malloc(DMR_ROOM);
 	s_vroom = malloc(AVOICE_ROOM);
-	s_vq = malloc(VQ * 9u);
+	s_vq = malloc(VQ * AVOICE_BITS);
 	s_pcm = malloc(PCMN * 2u);
+	s_feed = false;
 	s_vin = s_vout = s_pin = s_pout = 0;
 	s_nvoice = s_vus_max = s_vus_sum = s_vlost = 0;
 	s_sound = false;
@@ -173,9 +233,10 @@ static void buffers_free(void)
 {
 	DMR_Reset(0);
 	if (s_sound)
-		FMRX_PcmStop();
+		s_feed = false, FMRX_PcmStop();
 	s_sound = false;
 	AVOICE_Reset(0);
+	s_feed = false;
 	free(s_pcm);
 	free(s_vq);
 	free(s_vroom);
@@ -212,11 +273,25 @@ static void fresh(void)                                  // another frequency: n
 	s_msgs = s_grants = s_caps = s_syncs = 0;
 	DMR_Reset(s_rx);
 	s_vin = s_vout;
+	s_feed = false;
 	s_pin = s_pout;
 	s_cur = NONE;
 }
 
 // ---- the receiver, held by the app ----
+// The wire hears the chip's audio output, which lies before the speaker's amplifier. So the amplifier stays off until there is a voice
+// (FMRX_PcmStart turns it on, FMRX_PcmStop off): no hiss between the calls. RADIO_ProbeListen turns both on, with 0 both off again.
+static void hear(uint32_t f)
+{
+	RADIO_ProbeListen(f);
+	uint16_t af = BK4819_ReadRegister(0x47);
+	RADIO_ProbeListen(0);
+	BK4819_WriteRegister(0x47, af);
+}
+
+// 12.5 kHz. On a weak signal the chip narrows its filter by bits 9-11: the usual 0x4048 to 1.7 kHz, less than DMR swings (1.9 kHz).
+// To 2.5 kHz a base station at -130 to -126 dBm came with a fifth fewer wrong bits (one NRF radio, 2026-12-26).
+#define FILTER 0x4448u
 static void listen(uint32_t f)
 {
 	if (!s_on) {
@@ -227,9 +302,9 @@ static void listen(uint32_t f)
 	}
 	s_on = true;
 	s_freq = f;
-	RADIO_ProbeListen(f);
+	hear(f);
 	BK4819_WriteRegister(0x2B, (uint16_t)(s_keep2b | 0x0700u));   // the receive filters off
-	BK4819_WriteRegister(0x43, 0x4048);                  // 12.5 kHz
+	BK4819_WriteRegister(0x43, FILTER);
 	BK4819_WriteRegister(0x48, 0xB3B0);                  // the chip's own sound down (its DAC gain 0): the raw signal hardly heard,
 }                                                        // the decoded voice over it; the wire still decodes
 
@@ -259,7 +334,7 @@ static void stop(void)
 	s_scan = false;
 	s_follow = false;
 	if (s_sound)
-		FMRX_PcmStop();
+		s_feed = false, FMRX_PcmStop();
 	s_sound = false;
 }
 
@@ -538,7 +613,7 @@ static const char *num(const char *s, uint32_t *v)
 
 static void totals(void)
 {
-	char b[130], *o;
+	char b[320], *o;                                  // counts that run on pass 130 characters
 
 	o = PutInt(Put(b, "@n syncs "), (int)gDmr.syncs);
 	o = PutInt(Put(o, " voice "), (int)gDmr.vsync);
@@ -636,6 +711,10 @@ static bool command(const char *c)
 		MON_Line("@m done");
 		return true;
 	}
+	case 'p':
+		s_stream = !s_stream;
+		MON_Line(s_stream ? "@p on" : "@p off");
+		return true;
 	case 'o':
 		s_play = !s_play;
 		MON_Line(s_play ? "@o voice on" : "@o voice off");
@@ -659,7 +738,7 @@ static void vm_say(char *b, uint16_t color)
 
 static void vm_who(void)                                 // who talks, on the main screen once a call; again with the name they send
 {
-	char b[130], *p;
+	char b[320], *p;
 
 	for (unsigned t = 0; t < 2u; t++) {
 		const DmrSlot_t *o = &gDmr.t[t];
@@ -702,11 +781,22 @@ static void vm_regs(void)                                // the receive filters 
 
 	if ((r & 0x0700u) != 0x0700u)
 		BK4819_WriteRegister(0x2B, (uint16_t)(r | 0x0700u));
-	if (BK4819_ReadRegister(0x43) != 0x4048u)
-		BK4819_WriteRegister(0x43, 0x4048);
+	if (BK4819_ReadRegister(0x43) != FILTER)
+		BK4819_WriteRegister(0x43, FILTER);
 	r = BK4819_ReadRegister(0x48);
 	if (r & 0xFu)
 		BK4819_WriteRegister(0x48, (uint16_t)(r & ~0xFu));
+}
+
+// The wire hears what the chip's audio output gives, and the squelch mutes that: a digital signal sounds like noise to it, so it closed
+// in the middle of a call, and the tail cut did on every fade. The output stays open (REG_47 bits 8-11: 1, FM); the speaker's
+// amplifier is still the squelch's and the voice's.
+static void vm_open(void)
+{
+	uint16_t r = BK4819_ReadRegister(0x47);
+
+	if ((r & 0x0F00u) != 0x0100u)
+		BK4819_WriteRegister(0x47, (uint16_t)((r & ~0x0F00u) | 0x0100u));
 }
 
 static void vm_end(void)
@@ -725,6 +815,7 @@ static void vm_tick(bool run)
 		vm_end();
 		return;
 	}
+	vm_open();
 	DMR_Poll();
 	sound();
 	vm_who();
@@ -748,6 +839,7 @@ static void vm_start(void)
 		return;
 	}
 	vm_regs();
+	vm_open();
 	if (!WIRE_Start(tap)) {
 		buffers_free();
 		RADIO_Apply();
@@ -758,12 +850,43 @@ static void vm_start(void)
 	s_vmode = true;
 }
 
+// the last call heard in each slot, and when
+static struct { uint32_t at, src, dst; bool any, group; } s_last[2];
+
+static void remember(void)
+{
+	for (unsigned t = 0; t < 2u; t++) {
+		const DmrSlot_t *o = &gDmr.t[t];
+		unsigned n = o->slot - 1u;
+		if (n > 1u || !o->voice)
+			continue;
+		if (o->known)
+			s_last[n].src = o->src, s_last[n].dst = o->dst, s_last[n].group = o->group;
+		else if (!s_last[n].any || ms() - s_last[n].at > 2000u)
+			s_last[n].src = 0;                           // another call, and not known yet whose
+		s_last[n].any = true;
+		s_last[n].at = ms();
+	}
+}
+
+static void ago(char *b, uint32_t at)
+{
+	int t = (int)((ms() - at) / 1000u);
+
+	b = Put(b, "  ");
+	if (t >= 3600)
+		b = Put(PutInt(b, t / 3600), " H "), t %= 3600;
+	Put(t < 60 && b[-2] != 'H' ? Put(PutInt(b, t), " SEC") : Put(PutInt(b, t / 60), " MIN"), " AGO");
+}
+
 // ---- on the radio ----
 static void enter(void)
 {
+	s_last[0].any = s_last[1].any = false;
 	s_on = s_run = s_scan = s_vmode = s_follow = false;
 	s_page = s_back = s_nmap = s_mapi = s_sys = 0;
 	s_followed = 0;
+	s_stream = false;
 	s_play = true;
 	s_want = 0;
 	s_chan = -1;
@@ -820,6 +943,7 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_UP || k == KEY_DOWN) {           // tune: the next channel or frequency step, as on the main screen
 		bool was = s_run && !s_scan && !s_follow;
 		stop();
+		s_last[0].any = s_last[1].any = false;
 		APP_Step(k == KEY_UP ? 1 : -1);
 		if (was)
 			start(gVfo.freq);
@@ -885,7 +1009,10 @@ static void trunk_line(char *b)
 			PutInt(Put(p, " CALLS "), (int)s_followed);
 	} else if (s_follow)
 		Put(b, "NO TRUNKING HEARD");
-	else if (s_run)
+	else if (s_run && gDmr.errs) {                       // how well the last voice came in, to find a better place by
+		unsigned e = gDmr.errs - 1u;
+		Put(PutInt(Put(b, e < 6u ? "VOICE GOOD " : e < 9u ? "VOICE FAIR " : "VOICE WEAK "), (int)e), "% BAD");
+	} else if (s_run)
 		PutInt(Put(PutInt(Put(b, "SYNC "), (int)gDmr.syncs), " VOICE "), (int)gDmr.voice);
 }
 
@@ -956,10 +1083,20 @@ static void main_row(char *b, uint16_t *color)
 		break;
 	}
 	case 3: case 4: case 6: case 7: {
-		const DmrSlot_t *o = slot(s_row < 5u ? 1u : 2u);
+		unsigned n = s_row < 5u ? 0u : 1u;
+		bool who = s_row == 3u || s_row == 6u;
+		const DmrSlot_t *o = slot(n + 1u);
+		if (s_last[n].any && !(s_run && o && (o->voice || (who && o->known)))) {   // no call now: the last one
+			*color = COLOR_DIM;
+			if (!who)
+				ago(b, s_last[n].at);
+			else if (s_last[n].src)
+				PutInt(Put(PutInt(Put(b, s_last[n].group ? "TG " : "TO "), (int)s_last[n].dst), " FROM "), (int)s_last[n].src);
+			break;
+		}
 		if (!s_run || !o || !o->known)
 			break;
-		if (s_row == 3u || s_row == 6u)
+		if (who)
 			PutInt(Put(b, "  FROM "), (int)o->src);
 		else {
 			unsigned i = 2;
@@ -999,6 +1136,7 @@ static AppsResult_t tick(bool full)
 		sound();
 		sound_end();
 		harvest();
+		remember();
 		if (gDmr.sys)
 			s_sys = gDmr.sys;
 		if (s_scan)
@@ -1024,4 +1162,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("DMR", enter, key, tick, leave,
-            "MENU  LISTEN / STOP\nUP DN TUNE\n1     SCAN CHANNELS\n2     SLOT TO HEAR\n3     FOLLOW TRUNKING\n4     TEXT MESSAGES\nEXIT  STOP / LEAVE\nNEEDS THE RX WIRE");
+            "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SLOT TO HEAR\n3  FOLLOW TRUNKING\n4  TEXT MESSAGES\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");

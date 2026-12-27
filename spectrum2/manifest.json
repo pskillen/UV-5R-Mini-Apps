@@ -1,7 +1,7 @@
 {
   "name": "ENH SPECTRUM",
   "title": "Enhanced Spectrum",
-  "version": "0.5",
+  "version": "0.6",
   "category": "Tools",
   "description": "The UV-K5 spectrum: 16 to 128 columns, the squelch level yours, the peak kept and heard.",
   "system": "1.0.18",

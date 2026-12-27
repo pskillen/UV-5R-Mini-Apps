@@ -239,4 +239,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("P25 FM", enter, key, tick, leave, "0-9   FREQUENCY, MENU\nMENU  HOLD\nUP/DN OTHER WAYS\nFRAMES: P25 HEARD\nEXIT  LEAVE");
+USER_APP_RX("P25 FM", enter, key, tick, leave, "0-9  FREQUENCY\nMENU  SET OR HOLD\nUP/DN  OTHER WAYS\nFRAMES P25 HEARD\nEXIT  LEAVE");

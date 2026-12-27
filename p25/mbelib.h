@@ -37,6 +37,22 @@ struct mbe_parameters
 
 typedef struct mbe_parameters mbe_parms;
 
+/* Open UV-5R Mini: the noise of the unvoiced bands. z: room to make it in; keep: what of the last frame's goes on, times 8 */
+typedef struct
+{
+  float z[256];
+  short keep[104];
+} mbe_noise;
+void mbe_useNoise (mbe_noise * room);   /* 0: no unvoiced sound */
+
+/* and the voice brought to one level (begin with gain 1, level 0), not its tone */
+typedef struct
+{
+  float gain, level;                   /* level: the mean power of the speech */
+  int n;                               /* frames of speech behind it, up to a limit */
+} mbe_loud;
+void mbe_loudness (mbe_loud * s, const float *in, short *out);
+
 /*
  * Prototypes from ecc.c
  */
@@ -62,7 +78,7 @@ void mbe_processAmbe3600x2400Frame (short *aout_buf, int *errs, int *errs2, char
  */
 int mbe_eccAmbe3600x2450C0 (char ambe_fr[4][24]);
 int mbe_eccAmbe3600x2450Data (char ambe_fr[4][24], char *ambe_d);
-int mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp);
+int mbe_decodeAmbe2450Parms (char *ambe_d, const float *p1, mbe_parms * cur_mp, mbe_parms * prev_mp);
 void mbe_demodulateAmbe3600x2450Data (char ambe_fr[4][24]);
 void mbe_processAmbe2450Dataf (float *aout_buf, int *errs, int *errs2, char *err_str, char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality);
 void mbe_processAmbe2450Data (short *aout_buf, int *errs, int *errs2, char *err_str, char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality);

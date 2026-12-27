@@ -108,7 +108,7 @@ mbe_initMbeParms (mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_e
       prev_mp->Vl[l] = 0;
       prev_mp->log2Ml[l] = (float) 0;   // log2 of 1 == 0
       prev_mp->PHIl[l] = (float) 0;
-      prev_mp->PSIl[l] = (M_PI / (float) 2);
+      prev_mp->PSIl[l] = (float) 0;
     }
   prev_mp->repeat = 0;
   mbe_moveMbeParms (prev_mp, cur_mp);
@@ -215,244 +215,301 @@ mbe_synthesizeSilence (short *aout_buf)
     }
 }
 
+/*
+ * The synthesis is rewritten for the radio (Open UV-5R Mini).
+ *   voiced     each harmonic is an oscillator turned by one complex multiplication a sample, no cosf. The last frame's fades
+ *              out while this one's fades in (Ws); the lowest ones, whose pitch the ear follows, glide from one frame's pitch
+ *              and size to the next. The harmonics peak together, as the standard (TIA-102.BABA) has it: a voice's pulse is
+ *              sharp. The upper ones are strewn by chance, the more so the more of the frame is noise.
+ *   unvoiced   noise: a random spectrum with each band's size, made into 208 samples by one inverse transform, the frames
+ *              overlapping by 48. One sine for each band, as it was, whistles and gargles.
+ * PSIl is a harmonic's phase without the chance, kept within one turn; all start at 0 (at a quarter turn, as mbelib has it, the
+ * pulse is blunt: its peak over its mean 2.9, not 3.4).
+ */
+typedef struct
+{
+  float c, s, dc, ds;
+} mbe_osc;
+
+static mbe_noise *s_noise;
+
+void
+mbe_useNoise (mbe_noise * room)
+{
+  int n;
+
+  s_noise = room;
+  if (room)
+    {
+      for (n = 0; n < 104; n++)
+        {
+          room->keep[n] = 0;
+        }
+    }
+}
+
+static inline float
+mbe_sinf (float x)
+{
+  return cosf (x - (float) (M_PI / 2));
+}
+
+static inline void
+mbe_osc_start (mbe_osc * o, float phase, float step)
+{
+  o->c = cosf (phase);
+  o->s = mbe_sinf (phase);
+  o->dc = cosf (step);
+  o->ds = mbe_sinf (step);
+}
+
+static inline float
+mbe_osc_next (mbe_osc * o)
+{
+  float c = o->c;
+
+  o->c = c * o->dc - o->s * o->ds;
+  o->s = o->s * o->dc + c * o->ds;
+  return c;
+}
+
+/* 128 complex numbers in place, exp(+i): bit reversal, then seven rounds of butterflies */
+static void
+mbe_ifft128 (float *z)
+{
+  int i, j, k, half;
+  float *a, *b, t, x, y;
+  mbe_osc w;
+
+  for (i = 1, j = 0; i < 128; i++)
+    {
+      for (k = 64; j & k; k >>= 1)
+        {
+          j ^= k;
+        }
+      j ^= k;
+      if (i < j)
+        {
+          t = z[2 * i], z[2 * i] = z[2 * j], z[2 * j] = t;
+          t = z[2 * i + 1], z[2 * i + 1] = z[2 * j + 1], z[2 * j + 1] = t;
+        }
+    }
+  for (half = 1; half < 128; half <<= 1)
+    {
+      mbe_osc_start (&w, 0, (float) M_PI / (float) half);
+      for (k = 0; k < half; k++)
+        {
+          for (i = k; i < 128; i += 2 * half)
+            {
+              a = z + 2 * i;
+              b = a + 2 * half;
+              x = b[0] * w.c - b[1] * w.s;
+              y = b[0] * w.s + b[1] * w.c;
+              b[0] = a[0] - x;
+              b[1] = a[1] - y;
+              a[0] += x;
+              a[1] += y;
+            }
+          mbe_osc_next (&w);
+        }
+    }
+}
+
+/* a frame's noise: samples 56..159 of it, and 0..103 of the next */
+static void
+mbe_unvoiced (float *out, const mbe_parms * p)
+{
+  float *z, perbin, size = 0, c, s, ar, ai, br, bi, a, b, v;
+  int k, l, m, n, last = -1, any = 0;
+  mbe_osc w;
+
+  if (!s_noise)
+    {
+      return;
+    }
+  z = s_noise->z;
+  perbin = (float) (2 * M_PI / 256) / p->w0;
+  z[0] = z[1] = 0;
+  for (k = 1; k < 128; k++)
+    {
+      l = (int) ((float) k * perbin + 0.5F);
+      if (l != last)
+        {
+          /* the power of a band is 11.7 w0 M^2 (TIA-102.BABA's scaling, with this synthesis' voiced part at half its size), spread
+             over the 40.7 w0 bins of it; a bin with both parts even from -1 to 1 gives 4/3 */
+          size = l >= 1 && l <= p->L && !p->Vl[l] ? p->Ml[l] * 0.464F : 0;
+          last = l;
+        }
+      z[2 * k] = size > 0 ? size * (2.0F * mbe_rand () - 1.0F) : 0;
+      z[2 * k + 1] = size > 0 ? size * (2.0F * mbe_rand () - 1.0F) : 0;
+      any |= size > 0;
+    }
+  if (any)
+    {
+      /* 256 real samples from 128 complex ones: even ones in the real parts, odd ones in the imaginary */
+      mbe_osc_start (&w, (float) (2 * M_PI / 256), (float) (2 * M_PI / 256));
+      for (k = 1; k <= 64; k++)
+        {
+          m = 128 - k;
+          c = w.c;
+          s = w.s;
+          mbe_osc_next (&w);
+          ar = z[2 * k] + z[2 * m];
+          ai = z[2 * k + 1] - z[2 * m + 1];
+          br = z[2 * k] - z[2 * m];
+          bi = z[2 * k + 1] + z[2 * m + 1];
+          a = br * c - bi * s;
+          b = br * s + bi * c;
+          z[2 * k] = ar - b;
+          z[2 * k + 1] = ai + a;
+          z[2 * m] = ar + b;
+          z[2 * m + 1] = a - ai;
+        }
+      mbe_ifft128 (z);
+    }
+  for (n = 0; n < 56; n++)
+    {
+      out[n] += 0.125F * (float) s_noise->keep[n];
+    }
+  for (n = 0; n < 48; n++)              /* the crossing, of equal power */
+    {
+      a = ((float) n + 0.5F) * (float) (1.0 / 48);
+      b = 1.0F - a;
+      out[56 + n] += (a * z[n] + b * 0.125F * (float) s_noise->keep[56 + n]) / sqrtf (a * a + b * b);
+    }
+  for (n = 48; n < 104; n++)
+    {
+      out[56 + n] += z[n];
+    }
+  for (n = 0; n < 104; n++)
+    {
+      v = 8.0F * z[104 + n];
+      s_noise->keep[n] = (short) (v > 32767.0F ? 32767.0F : v < -32767.0F ? -32767.0F : v);
+    }
+}
+
 void
 mbe_synthesizeSpeechf (float *aout_buf, mbe_parms * cur_mp, mbe_parms * prev_mp, int uvquality)
 {
-
-  int i, l, n, maxl;
-  float *Ss, loguvquality;
-  float C1, C2, C3, C4;
-  float deltaphil, deltawl, thetaln, aln;
-  int numUv;
-  float cw0, pw0, cw0l, pw0l;
-  float uvsine, uvrand, uvthreshold, uvthresholdf;
-  float uvstep, uvoffset;
-  float qfactor;
-  float rphase[64], rphase2[64];
+  int l, n, maxl, uv = 0;
+  float cw0 = cur_mp->w0, pw0 = prev_mp->w0, phase, turn, a, da, c;
+  mbe_osc o1, o2;
 
   const int N = 160;
 
-  uvthresholdf = (float) 2700;
-  uvthreshold = ((uvthresholdf * M_PI) / (float) 4000);
-
-  // voiced/unvoiced/gain settings
-  uvsine = (float) 1.3591409 *M_E;
-  uvrand = (float) 2.0;
-
-  if ((uvquality < 1) || (uvquality > 64))
-    {
-      printf ("\nmbelib: Error - uvquality must be within the range 1 - 64, setting to default value of 3\n");
-      uvquality = 3;
-    }
-
-  // calculate loguvquality
-  if (uvquality == 1)
-    {
-      loguvquality = (float) 1 / M_E;
-    }
-  else
-    {
-      loguvquality = log ((float) uvquality) / (float) uvquality;
-    }
-
-  // calculate unvoiced step and offset values
-  uvstep = (float) 1.0 / (float) uvquality;
-  qfactor = loguvquality;
-  uvoffset = (uvstep * (float) (uvquality - 1)) / (float) 2;
-
-  // count number of unvoiced bands
-  numUv = 0;
-  for (l = 1; l <= cur_mp->L; l++)
-    {
-      if (cur_mp->Vl[l] == 0)
-        {
-          numUv++;
-        }
-    }
-
-  cw0 = cur_mp->w0;
-  pw0 = prev_mp->w0;
-
-  // init aout_buf
-  Ss = aout_buf;
+  (void) uvquality;
   for (n = 0; n < N; n++)
     {
-      *Ss = (float) 0;
-      Ss++;
+      aout_buf[n] = 0;
     }
 
   // eq 128 and 129
-  if (cur_mp->L > prev_mp->L)
+  maxl = cur_mp->L > prev_mp->L ? cur_mp->L : prev_mp->L;
+  for (l = prev_mp->L + 1; l <= maxl; l++)
     {
-      maxl = cur_mp->L;
-      for (l = prev_mp->L + 1; l <= maxl; l++)
-        {
-          prev_mp->Ml[l] = (float) 0;
-          prev_mp->Vl[l] = 1;
-        }
+      prev_mp->Ml[l] = 0;
+      prev_mp->Vl[l] = 1;
     }
-  else
+  for (l = cur_mp->L + 1; l <= maxl; l++)
     {
-      maxl = prev_mp->L;
-      for (l = cur_mp->L + 1; l <= maxl; l++)
-        {
-          cur_mp->Ml[l] = (float) 0;
-          cur_mp->Vl[l] = 1;
-        }
+      cur_mp->Ml[l] = 0;
+      cur_mp->Vl[l] = 1;
     }
 
-  // update phil from eq 139,140
+  // eq 139 to 141
+  for (l = 1; l <= cur_mp->L; l++)
+    {
+      uv += !cur_mp->Vl[l];
+    }
   for (l = 1; l <= 56; l++)
     {
       cur_mp->PSIl[l] = prev_mp->PSIl[l] + ((pw0 + cw0) * ((float) (l * N) / (float) 2));
-      if (l <= (int) (cur_mp->L / 4))
-        {
-          cur_mp->PHIl[l] = cur_mp->PSIl[l];
-        }
-      else
-        {
-          cur_mp->PHIl[l] = cur_mp->PSIl[l] + ((numUv * mbe_rand_phase()) / cur_mp->L);
-        }
+      cur_mp->PSIl[l] -= (float) (2 * M_PI) * (float) (int) (cur_mp->PSIl[l] * (float) (1 / (2 * M_PI)));
+      phase = l <= cur_mp->L / 4 ? 0 : mbe_rand_phase () * (float) uv / (float) cur_mp->L;
+      cur_mp->PHIl[l] = cur_mp->PSIl[l] + phase;
     }
 
   for (l = 1; l <= maxl; l++)
     {
-      cw0l = (cw0 * (float) l);
-      pw0l = (pw0 * (float) l);
-      if ((cur_mp->Vl[l] == 0) && (prev_mp->Vl[l] == 1))
+      int cv = cur_mp->Vl[l] && cur_mp->Ml[l] > 0, pv = prev_mp->Vl[l] && prev_mp->Ml[l] > 0;
+
+      if (cv && pv && l < 8 && fabsf (cw0 - pw0) < 0.1F * cw0)
         {
-          Ss = aout_buf;
-          // init random phase
-          for (i = 0; i < uvquality; i++)
-            {
-              rphase[i] = mbe_rand_phase();
-            }
+          // eq 134 to 138: one oscillator whose step grows from the last pitch to this one, ending at this frame's phase
+          phase = cur_mp->PHIl[l] - prev_mp->PHIl[l] - (pw0 + cw0) * ((float) (l * N) / 2.0F);
+          turn = phase * (float) (1 / (2 * M_PI));
+          phase -= (float) (2 * M_PI) * (float) (int) (turn >= 0 ? turn + 0.5F : turn - 0.5F);
+          mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l + phase / (float) N + (cw0 - pw0) * (float) l / (float) (2 * N));
+          mbe_osc_start (&o2, 0, (cw0 - pw0) * (float) l / (float) N);
+          a = prev_mp->Ml[l];
+          da = (cur_mp->Ml[l] - a) / (float) N;
           for (n = 0; n < N; n++)
             {
-              C1 = 0;
-              // eq 131
-              C1 = Ws[n + N] * prev_mp->Ml[l] * cosf ((pw0l * (float) n) + prev_mp->PHIl[l]);
-              C3 = 0;
-              // unvoiced multisine mix
-              for (i = 0; i < uvquality; i++)
-                {
-                  C3 = C3 + cosf ((cw0 * (float) n * ((float) l + ((float) i * uvstep) - uvoffset)) + rphase[i]);
-                  if (cw0l > uvthreshold)
-                    {
-                      C3 = C3 + ((cw0l - uvthreshold) * uvrand * mbe_rand());
-                    }
-                }
-              C3 = C3 * uvsine * Ws[n] * cur_mp->Ml[l] * qfactor;
-              *Ss = *Ss + C1 + C3;
-              Ss++;
+              aout_buf[n] += a * mbe_osc_next (&o1);
+              a += da;
+              c = o1.dc;
+              o1.dc = c * o2.dc - o1.ds * o2.ds;
+              o1.ds = o1.ds * o2.dc + c * o2.ds;
             }
+          continue;
         }
-      else if ((cur_mp->Vl[l] == 1) && (prev_mp->Vl[l] == 0))
+      if (pv)                           // eq 131, 133
         {
-          Ss = aout_buf;
-          // init random phase
-          for (i = 0; i < uvquality; i++)
+          mbe_osc_start (&o1, prev_mp->PHIl[l], pw0 * (float) l);
+          for (n = 0; n < N - 55; n++)
             {
-              rphase[i] = mbe_rand_phase();
-            }
-          for (n = 0; n < N; n++)
-            {
-              C1 = 0;
-              // eq 132
-              C1 = Ws[n] * cur_mp->Ml[l] * cosf ((cw0l * (float) (n - N)) + cur_mp->PHIl[l]);
-              C3 = 0;
-              // unvoiced multisine mix
-              for (i = 0; i < uvquality; i++)
-                {
-                  C3 = C3 + cosf ((pw0 * (float) n * ((float) l + ((float) i * uvstep) - uvoffset)) + rphase[i]);
-                  if (pw0l > uvthreshold)
-                    {
-                      C3 = C3 + ((pw0l - uvthreshold) * uvrand * mbe_rand());
-                    }
-                }
-              C3 = C3 * uvsine * Ws[n + N] * prev_mp->Ml[l] * qfactor;
-              *Ss = *Ss + C1 + C3;
-              Ss++;
+              aout_buf[n] += Ws[n + N] * prev_mp->Ml[l] * mbe_osc_next (&o1);
             }
         }
-//      else if (((cur_mp->Vl[l] == 1) || (prev_mp->Vl[l] == 1)) && ((l >= 8) || (fabsf (cw0 - pw0) >= ((float) 0.1 * cw0))))
-      else if ((cur_mp->Vl[l] == 1) || (prev_mp->Vl[l] == 1))
+      if (cv)                           // eq 132, 133
         {
-          Ss = aout_buf;
-          for (n = 0; n < N; n++)
+          mbe_osc_start (&o2, cur_mp->PHIl[l] - cw0 * (float) (l * (N - 55)), cw0 * (float) l);
+          for (n = 55; n < N; n++)
             {
-              C1 = 0;
-              // eq 133-1
-              C1 = Ws[n + N] * prev_mp->Ml[l] * cosf ((pw0l * (float) n) + prev_mp->PHIl[l]);
-              C2 = 0;
-              // eq 133-2
-              C2 = Ws[n] * cur_mp->Ml[l] * cosf ((cw0l * (float) (n - N)) + cur_mp->PHIl[l]);
-              *Ss = *Ss + C1 + C2;
-              Ss++;
+              aout_buf[n] += Ws[n] * cur_mp->Ml[l] * mbe_osc_next (&o2);
             }
         }
-/*
-      // expensive and unnecessary?
-      else if ((cur_mp->Vl[l] == 1) || (prev_mp->Vl[l] == 1))
+    }
+  mbe_unvoiced (aout_buf, cur_mp);
+}
+
+/* Calls differ by 40 dB. The size of the speech (its mean power, frames far below it left out) is followed over some seconds, both
+   ways alike, and brought to one level: a gain that answers to single words takes the shape out of the speech, and it is hard to
+   understand then. Peaks are bent, not cut. */
+#define WANT 3600.0F
+#define SLOW 200                        /* frames, 4 s */
+void
+mbe_loudness (mbe_loud * s, const float *in, short *out)
+{
+  int n;
+  float v, m, r = 0, g = s->gain, want, step;
+
+  for (n = 0; n < 160; n++)
+    {
+      r += in[n] * in[n];
+    }
+  r *= (float) (1.0 / 160);
+  if (r > 400.0F && r > 0.01F * s->level)        /* 20 dB below the speech: a pause */
+    {
+      s->n += s->n < SLOW;
+      r = s->n > 8 && r > 10.0F * s->level ? 10.0F * s->level : r;      /* one wrong frame does not turn it down */
+      s->level += (r - s->level) / (float) s->n;
+    }
+  want = s->n ? WANT / sqrtf (s->level + 400.0F) : 6.0F;
+  want = want > 60.0F ? 60.0F : want;
+  s->gain += (s->n < 10 ? 0.3F : 0.05F) * (want - g);
+  step = (s->gain - g) * (float) (1.0 / 160);
+  for (n = 0; n < 160; n++)
+    {
+      g += step;
+      v = in[n] * g;
+      m = fabsf (v);
+      if (m > 24000.0F)
         {
-          Ss = aout_buf;
-          // eq 137
-          deltaphil = cur_mp->PHIl[l] - prev_mp->PHIl[l] - (((pw0 + cw0) * (float) (l * N)) / (float) 2);
-          // eq 138
-          deltawl = ((float) 1 / (float) N) * (deltaphil - ((float) 2 * M_PI * (int) ((deltaphil + M_PI) / (M_PI * (float) 2))));
-          for (n = 0; n < N; n++)
-            {
-              // eq 136
-              thetaln = prev_mp->PHIl[l] + ((pw0l + deltawl) * (float) n) + (((cw0 - pw0) * ((float) (l * n * n)) / (float) (2 * N)));
-              // eq 135
-              aln = prev_mp->Ml[l] + (((float) n / (float) N) * (cur_mp->Ml[l] - prev_mp->Ml[l]));
-              // eq 134
-              *Ss = *Ss + (aln * cosf (thetaln));
-              Ss++;
-            }
+          m = 24000.0F + 8000.0F * (m - 24000.0F) / m;
+          v = v < 0 ? -m : m;
         }
-*/
-      else
-        {
-          Ss = aout_buf;
-          // init random phase
-          for (i = 0; i < uvquality; i++)
-            {
-              rphase[i] = mbe_rand_phase();
-            }
-          // init random phase
-          for (i = 0; i < uvquality; i++)
-            {
-              rphase2[i] = mbe_rand_phase();
-            }
-          for (n = 0; n < N; n++)
-            {
-              C3 = 0;
-              // unvoiced multisine mix
-              for (i = 0; i < uvquality; i++)
-                {
-                  C3 = C3 + cosf ((pw0 * (float) n * ((float) l + ((float) i * uvstep) - uvoffset)) + rphase[i]);
-                  if (pw0l > uvthreshold)
-                    {
-                      C3 = C3 + ((pw0l - uvthreshold) * uvrand * mbe_rand());
-                    }
-                }
-              C3 = C3 * uvsine * Ws[n + N] * prev_mp->Ml[l] * qfactor;
-              C4 = 0;
-              // unvoiced multisine mix
-              for (i = 0; i < uvquality; i++)
-                {
-                  C4 = C4 + cosf ((cw0 * (float) n * ((float) l + ((float) i * uvstep) - uvoffset)) + rphase2[i]);
-                  if (cw0l > uvthreshold)
-                    {
-                      C4 = C4 + ((cw0l - uvthreshold) * uvrand * mbe_rand());
-                    }
-                }
-              C4 = C4 * uvsine * Ws[n] * cur_mp->Ml[l] * qfactor;
-              *Ss = *Ss + C3 + C4;
-              Ss++;
-            }
-        }
+      out[n] = (short) v;
     }
 }
 

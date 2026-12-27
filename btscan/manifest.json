@@ -1,7 +1,7 @@
 {
   "name": "BLE SCAN",
   "title": "BLE scan",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Bluetooth",
   "description": "Bluetooth LE devices around you, strongest first.",
   "system": "1.0.18",

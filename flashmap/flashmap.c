@@ -526,4 +526,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("FLASHMAP", enter, key, tick, leave,
-         "UP/DN   PICK A ZONE\nMENU    DUMP IT\nUP/DN   PAGE THE DUMP\n*       HEX OR TEXT\n0-9     TENTHS OF IT\nEXIT    BACK, LEAVE");
+         "UP/DN  PICK A ZONE\nMENU  DUMP IT\nIN THE DUMP\nUP/DN  PAGE\n*  HEX OR TEXT\n0-9  TENTHS OF IT\nEXIT  BACK/LEAVE");

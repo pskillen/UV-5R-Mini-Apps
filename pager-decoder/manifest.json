@@ -1,7 +1,7 @@
 {
   "name": "PAGER",
   "title": "Pager",
-  "version": "0.4",
+  "version": "0.5",
   "category": "Listen",
   "description": "POCSAG (512, 1200, 2400 bits/s) and FLEX (1600, 3200, 6400) pages: capcode, function, and the text, with the last eight kept. Receive only. Without the receive-audio wire, POCSAG 512/1200/2400 can come through the radio chip's own FSK modem (experimental: run on a radio, no page heard yet; 512 is the least certain). FLEX needs the wire and is disabled in 0.4 (see the warning). Or set MODULATION to POCSAG or FLEX and the main screen says each page on its frequency.",
   "sources": [

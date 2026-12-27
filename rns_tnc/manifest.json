@@ -1,0 +1,13 @@
+{
+  "name": "RNS TNC",
+  "title": "RNS TNC",
+  "version": "0.5",
+  "author": "@elpiters666",
+  "category": "Digital",
+  "description": "A KISS modem for Reticulum: a PC or phone runs RNS (Sideband) and this app moves its packets over Bell 202 AFSK (1200/2200) on the current channel. Use the programming cable or the app's Bluetooth LE serial link (key 4). The 1200/2200 receive uses the app's own 2x-sampling decoder with FX.25 repair. See host/ for the RNS interface module and BLE bridge.",
+  "source": "rns_tnc.c",
+  "picture": "rns_tnc.png",
+  "system": "1.0.22",
+  "news": "0.5: 2x-sampling 1200/2200 RX decoder and FX.25 repair.",
+  "warning": "Experimental. Tested on NRFB 1.0.26; RX 1200/2200 uses 2x sampling + FX.25; no firmware change."
+}

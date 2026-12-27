@@ -318,4 +318,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("FIND HUB", enter, key, tick, leave, false, false,
-                               "0-9 THE KEY, 40 OF\n* THEN 1-6 A-F\nDOWN  BACK\nMENU  KEEP, ON/OFF\nEXIT  BACK", bg);
+                               "0-9  THE KEY\n* 1-6  A TO F\n40 DIGITS\nDOWN  BACK\nMENU  KEEP/OFF\nEXIT  BACK", bg);

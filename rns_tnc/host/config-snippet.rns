@@ -1,0 +1,45 @@
+# Reticulum configuration snippet for the UV-5R Mini RNS TNC.
+#
+# Copy into ~/.reticulum/config (or the config of your sideband/RNS instance),
+# and save uv5r_interface.py as ~/.reticulum/interfaces/UV5RInterface.py.
+# RNS executes that file and takes the `interface_class` global from it.
+#
+# MTU stays at the RNS default (500) in the [reticulum] section; this
+# interface declares its own 224 and FIXED_MTU = True, so RNS's link MTU
+# discovery clamps links and resources to 224 automatically (link requests
+# signal 224; without FIXED_MTU RNS would signal the global 500). Every
+# link/resource packet's air frame is payload + 2 B FCS inside the radio's RX
+# modem FIFO (FSKRX_LEN = 250 B, with bit-stuffing headroom); announces
+# (~190 B) pass directly. Plain single-packet traffic above 224 B still cannot
+# be carried on the air (RNS sizes non-link packets by its global MTU).
+
+[interfaces]
+
+[[UV-5R Mini TNC]]
+  type = UV5RInterface
+  interface_enabled = True
+
+  # Serial port of the programming cable. Windows: COMx.
+  port = /dev/ttyUSB0
+  speed = 115200
+  # Bluetooth LE instead of the cable: press 4 until RNS TNC shows BLE
+  # (4 swaps CABLE and BLE), pair the PC once, run
+  # `python3 ble_bridge.py`, then use:
+  #   port = socket://127.0.0.1:5005
+
+  # CSMA and signalling, sent to the radio as KISS commands at connect time.
+  txdelay = 300          # ms of preamble flags
+  persistence = 63       # 0-255, 255 = transmit whenever the channel is free
+  slottime = 300         # ms between carrier checks
+  txtail = 30            # ms (the tail itself is fixed by the radio)
+
+  # Keep on: one frame in flight, the radio answers READY after each frame.
+  flow_control = True
+
+  # 224 default: payload + FCS (226) fits the radio's RX modem FIFO (250 B)
+  # with headroom, and stays above RNS's absolute minimum MTU (219).
+  mtu = 224
+
+  # Station ID beacon, sent as a plain frame every id_interval seconds.
+  id_callsign = N0CALL-9
+  id_interval = 600

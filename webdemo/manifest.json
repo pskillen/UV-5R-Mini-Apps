@@ -1,0 +1,9 @@
+{
+  "name": "WEB DEMO",
+  "title": "Web demo",
+  "version": "1.0",
+  "category": "Tools",
+  "system": "1.0.26",
+  "description": "An example of an app with a web page of its own: send a line from the phone to the radio, and hear MENU from the radio. For app writers.",
+  "source": "webdemo.c"
+}

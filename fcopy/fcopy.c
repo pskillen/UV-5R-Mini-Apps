@@ -138,7 +138,7 @@ static void draw(bool full)
 		why = C.digits ? "" : CHANNEL_Load((uint16_t)C.ch, &c) ? "IN USE: REPLACES IT" : "EMPTY";
 		keys = "UP DN 0-9  MENU OK";
 	} else if (C.st == ST_FREQ) {
-		why = "HOLD A RADIO CLOSE,";
+		why = "ANOTHER RADIO CLOSE,";
 		keys = "PRESS ITS PTT";
 	} else if (C.st == ST_FAIL) {
 		why = "NOTHING HEARD";
@@ -360,5 +360,5 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("FREQ COPY", enter, key, tick, leave, false, false,
-	"HOLD ANOTHER RADIO\nCLOSE, PRESS ITS PTT\nMENU    SAVE\nUP/DN   CHANNEL\n0-9     CHANNEL\n*       AGAIN\n"
-	"EXIT    BACK", 0);
+	"ANOTHER RADIO CLOSE\nPRESS ITS PTT\nMENU  SAVE\nUP/DN  CHANNEL\n0-9  CHANNEL\n*  START AGAIN\n"
+	"EXIT  BACK", 0);

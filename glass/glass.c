@@ -131,4 +131,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("GLASS", enter, key, tick, leave, "1-7    BAND\nUP/DN  CURSOR\n*      STRONGEST\nMENU   TUNE THERE\n#      START AGAIN\nEXIT   LEAVE");
+USER_APP("GLASS", enter, key, tick, leave, "1-7  BAND\nUP/DN  CURSOR\n*  STRONGEST\nMENU  TUNE THERE\n#  START AGAIN\nEXIT  LEAVE");

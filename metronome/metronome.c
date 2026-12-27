@@ -73,4 +73,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("METRONOME", enter, key, tick, leave, "MENU   START, STOP\nUP/DN  1 FASTER\n* #    10 SLOWER\n1-9    BEATS A BAR\n0      TAP THE SPEED\nEXIT   LEAVE");
+USER_APP("METRONOME", enter, key, tick, leave, "MENU  START/STOP\nUP  ONE FASTER\nDOWN  ONE SLOWER\n*  10 SLOWER\n#  10 FASTER\n1-9  BEATS A BAR\n0  TAP THE SPEED\nEXIT  LEAVE");

@@ -1,0 +1,9 @@
+{
+  "name": "DECK",
+  "title": "Deck",
+  "version": "1.0",
+  "category": "Tools",
+  "system": "1.0.26",
+  "description": "Run the radio from a full screen page on your phone or computer: big frequency, live signal graph, tuning, squelch and your channels. The page cannot transmit.",
+  "source": "deck.c"
+}

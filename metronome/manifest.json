@@ -1,7 +1,7 @@
 {
   "name": "METRONOME",
   "title": "Metronome",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Tools",
   "description": "30 to 240 beats a minute, with a stress on the first of each bar. As on the PortaPack and the Flipper.",
   "source": "metronome.c",

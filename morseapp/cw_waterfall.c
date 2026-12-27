@@ -1,5 +1,6 @@
 /* MORSE waterfall panel, adapted from the p5 WATERFALL app. It owns the receiver while open. */
 #include "cw_waterfall.h"
+#include "decoder.h"
 #include "app/keys.h"
 #include "driver/st7735s.h"
 #include "radio/radio.h"
@@ -14,8 +15,12 @@
 #define SETTLE_US 3200u                  /* as the spectrum app */
 #define PER_TICK  3u
 
-static uint8_t  s_map[ROWS][COLS / 2u];  /* s_top is the newest row */
-static uint16_t s_now[COLS];
+#define s_map (cw_scratch.map)
+_Static_assert(sizeof s_map == ROWS * (COLS / 2u), "waterfall map size");
+/* REG_67 supplies 9 bits. Store the ninth bits as a separate bit plane.
+ * No loss of precision or history, even if a sweep is interrupted. */
+static uint8_t s_now[COLS], s_hi[COLS / 8u];
+static uint16_t s_sum;       /* at most 64 * 511 */
 static uint8_t  s_top, s_pos, s_step, s_mark;
 static uint32_t s_centre;
 
@@ -67,10 +72,7 @@ static void labels(void)
 
 static void restart(void)
 {
-	uint8_t *p = s_map[0];
-
-	for (unsigned i = 0; i < sizeof s_map; i++)
-		p[i] = 0;
+	memset(s_map, 0, sizeof s_map);
 	s_top = s_pos = 0;
 }
 
@@ -92,8 +94,7 @@ static void shift_history(int bins)
 			int old_bin = (int)(x * 2u) + bins;
 			shifted[x] = (uint8_t)(sample_at(s_map[y], old_bin) | sample_at(s_map[y], old_bin + 1) << 4);
 		}
-		for (unsigned x = 0; x < COLS / 2u; x++)
-			s_map[y][x] = shifted[x];
+		memcpy(s_map[y], shifted, sizeof shifted);
 	}
 }
 
@@ -108,15 +109,11 @@ static void frame(void)
 
 static void row(void)
 {
-	uint32_t sum = 0;
-	int avg;
-
-	for (unsigned i = 0; i < COLS; i++)
-		sum += s_now[i];
-	avg = (int)(sum / COLS);
+	int avg = (int)(s_sum / COLS);
 	s_top = (uint8_t)((s_top + ROWS - 1u) % ROWS);
 	for (unsigned i = 0; i < COLS; i++) {
-		int v = (s_now[i] - avg + 4) / 4;        /* raw is 0.5 dB: 2 dB a colour */
+		int raw = s_now[i] | (((s_hi[i >> 3] >> (i & 7u)) & 1u) << 8);
+		int v = (raw - avg + 4) / 4;        /* raw is 0.5 dB: 2 dB a colour */
 		uint8_t *p = &s_map[s_top][i / 2u];
 		v = v < 0 ? 0 : v > 15 ? 15 : v;
 		*p = (uint8_t)(i & 1u ? (*p & 15u) | v << 4 : (*p & 0xF0u) | v);
@@ -199,7 +196,14 @@ void CW_WaterfallTick(bool full)
 		frame();
 	for (unsigned n = 0; n < PER_TICK; n++) {
 		uint32_t f = freq_at(s_pos);
-		s_now[s_pos] = FREQ_OK(f) ? RADIO_ProbeRssi(f, SETTLE_US) : 0;
+		uint16_t raw = FREQ_OK(f) ? RADIO_ProbeRssi(f, SETTLE_US) : 0;
+		if (!s_pos)
+			s_sum = 0;
+		s_sum = (uint16_t)(s_sum + raw);
+		s_now[s_pos] = (uint8_t)raw;
+		uint8_t *hi = &s_hi[s_pos >> 3];
+		/* Each completed row shifts all eight old bits out of every byte. */
+		*hi = (uint8_t)((*hi >> 1) | ((raw >> 8) << 7));
 		if (++s_pos >= COLS) {
 			s_pos = 0;
 			row();

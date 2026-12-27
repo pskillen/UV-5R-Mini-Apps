@@ -1,18 +1,23 @@
 /* Open-UV5R-Mini: APRS (ENABLE_APP_APRS, Sean asked 2026-11-27): MENU -> APPS -> APRS.
  *
- * While open, the selected side listens on the region's APRS frequency (144.390 MHz in the US, 144.800 in Europe,
- * 145.175 in Australia); the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
+ * While open, the selected side listens on the APRS frequency (`REGION` setting, or the radio's REGION item when
+ * AUTO: 144.390 MHz US, 144.800 EU/UK, 145.175 AU; presets for NZ, AR/UY, BR, JP, CN, KR and TH; or a typed FREQ);
+ * the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
  *
  *   Receive   through the BK4819's FSK modem (radio/fskrx.c, experimental, not tried on a radio yet). Heard
  *             stations are listed newest first: call, kind, distance (when both positions are known). The line under
  *             the title shows how far the receiver gets: sync words found, good frames, bad checksums.
- *   Send      1 sends our position report now (radio/aprs.c, AFSK from the BK4819's tone generator, radio.c
- *             RADIO_SendAfsk), through the normal transmit checks (TX lock: only where the radio may transmit). With
- *             BEACON set, it is also sent every 10, 20 or 30 minutes while the app is open.
+ *   Send      1 sends our position report now (radio/aprs.c, Bell 202 1200/2200 from the BK4819's tone generator,
+ *             keyed by the app with RADIO_TxTone(17, false) + REG_71/72 to avoid the NRFB 1.0.26 TxMonitor REG_48
+ *             bug), through the normal transmit checks (TX lock: only where the radio may transmit). With BEACON set,
+ *             it is also sent every 10, 20 or 30 minutes while the app is open.
  *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
- *             EXIT puts it back. The frequency (typed in MHz; none: the region's) is kept in the app's own flash.
- *             The rows: call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID, icon, latitude and longitude (typed DDMM.m, *
- *             flips N/S or E/W), the beacon time and the receive mode. Kept with the radio's settings.
+ *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or a
+ *             standard 2 m APRS frequency (US/CA, EU/UK, AU, NZ, AR/UY, BR, JP, CN, KR, TH), and CUSTOM when FREQ was
+ *             typed to something else. The frequency is kept in the app's own flash.
+ *             The rows: FREQ, REGION, call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID,
+ *             icon, latitude and longitude (typed DDMM.m, * flips N/S or E/W), the beacon time and the receive mode
+ *             (1200/2200 Bell 202 or 1200/2400 FFSK). Kept with the radio's settings.
  *
  *   Messages  2 : who to, the text, SEND, and the last messages to us. One to us opens by itself (unless something is being
  *             typed or set), MENU answers it. Numbered messages to us are acknowledged; ours carry a number, and the
@@ -25,6 +30,11 @@
  *
  * Timed beacons and acknowledgements wait until nobody else is on the channel (RADIO_Carrier).
  *
+ *   GPS       while the app is open or running as the MODULATION=APRS mode it also advertises the firmware's BLE serial
+ *             link (Nordic UART Service). A paired phone connects, writes "$GPS,<lat>,<lon>\n" (signed decimal
+ *             degrees) or an NMEA $GPRMC/$GPGGA line with a fix, and disconnects. The fix is kept in RAM (1/100
+ *             minute) and used for beacons and distances; LAT/LON in the settings stay the static flash default.
+ *
  * Keys on the list: UP/DOWN pick, MENU the station's details, 1 beacon, 2 messages, 0 the other receive mode, * settings,
  * EXIT back. */
 #include "app/userapp.h"
@@ -33,6 +43,7 @@
 #include "app/appdata.h"
 #include "app/keys.h"
 #include "app/monitor.h"
+#include "bt/bt.h"
 #include "driver/bk4819.h"
 #include "driver/st7735s.h"
 #include "radio/aprs.h"
@@ -58,11 +69,30 @@ typedef struct {
 } Heard_t;
 
 enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT };   /* V_TYPE: a field of V_MSG */
-enum { S_FREQ, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
+enum { S_FREQ, S_REGION, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE, S_N };
 #define FREQ_KEY   0x46525031u          /* the tag of the kept frequency */
+
+/* Standard 2 m APRS frequencies. AUTO follows the radio's REGION item (US 144.390,
+ * AU 145.175, else 144.800). US: North America; EU: Europe/UK/Africa/Middle East;
+ * AR: Argentina/Uruguay/Paraguay; JP: 1200 baud. Kept as the frequency in FREQ_KEY. */
+enum { R_AUTO, R_US, R_EU, R_AU, R_NZ, R_AR, R_BR, R_JP, R_CN, R_KR, R_TH, R_N };
+static const struct { const char *label; uint32_t freq; } REGIONS[R_N] = {
+	{ "AUTO",       0u },
+	{ "US 144.390", 14439000u },
+	{ "EU 144.800", 14480000u },
+	{ "AU 145.175", 14517500u },
+	{ "NZ 144.575", 14457500u },
+	{ "AR 144.930", 14493000u },
+	{ "BR 145.570", 14557000u },
+	{ "JP 144.660", 14466000u },
+	{ "CN 144.640", 14464000u },
+	{ "KR 144.620", 14462000u },
+	{ "TH 145.525", 14552500u },
+};
 
 static AprsConf_t s_c;
 static uint32_t   s_freq, s_freq_kept;   /* 10 Hz units, 0: the region's */
+static uint32_t   s_old_freq;            /* the FREQ before editing the REGION row */
 static uint8_t    s_old;                 /* a choice row's value before UP/DOWN, for EXIT */
 static Vfo_t      s_vfo_was;
 static Heard_t    s_heard[HEARD_N];
@@ -97,6 +127,35 @@ static bool     s_m_new = true;          /* changed since it was sent */
 static char     s_ack_to[10], s_ack_seq[6];
 static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0 = none waits */
 
+/* BLE GPS position updates: the phone writes a line to the BLE serial link (BT_Init handler below); the fix is kept
+ * in RAM only, the LAT/LON setting stays the static default in flash. */
+#define GPS_RING 64u
+static uint8_t  s_gps_ring[GPS_RING];
+static uint8_t  s_gps_h, s_gps_t;        /* written by the BLE callback, read in the tick */
+static bool     s_gps_ovf;               /* ring overflow: drop the partial line */
+static bool     s_gps_line;              /* a line is being parsed */
+static uint8_t  s_gps_type;              /* 1 $GPS, 2 $GPRMC, 3 $GPGGA */
+static uint8_t  s_gps_field, s_gps_fln;
+static char     s_gps_fl[13];            /* current field */
+static int32_t  s_gps_flat, s_gps_flon;  /* parsed absolute values, 1/100 minute */
+static uint8_t  s_gps_ns, s_gps_ew, s_gps_stat, s_gps_fq;
+static bool     s_gps_haslat, s_gps_haslon;
+static bool     s_gps_skip;              /* after '*' checksum: ignore until newline */
+static uint32_t s_gps_rx_ms;             /* gAppsUptimeMs of the last received byte */
+static bool     s_gps_ok;                /* a BLE fix is in RAM */
+static int32_t  s_gps_lat, s_gps_lon;    /* 1/100 minute */
+static uint32_t s_gps_ms;                /* gAppsUptimeMs of the last fix */
+
+static uint8_t region_of_freq(void)       /* R_AUTO, a REGIONS index, or 0xFF custom */
+{
+	if (!s_freq)
+		return R_AUTO;
+	for (unsigned i = 1; i < R_N; i++)
+		if (REGIONS[i].freq == s_freq)
+			return (uint8_t)i;
+	return 0xFFu;
+}
+
 static uint32_t aprs_freq(void)          /* 10 Hz units */
 {
 	if (s_freq)
@@ -115,17 +174,307 @@ static const StorageFeature_t *store(void)
 	return st && st->size >= sizeof *st ? st : 0;
 }
 
-static bool miles(void) { return TXLOCK_Region() == REGION_US; }
+static bool miles(void)
+{
+	uint8_t r = region_of_freq();
+
+	if (r == 0xFFu)                      /* a typed frequency: the radio's region decides */
+		return TXLOCK_Region() == REGION_US;
+	return r == R_AUTO ? TXLOCK_Region() == REGION_US : r == R_US;
+}
 
 static uint32_t every_ms(void) { return (uint32_t)s_c.every * 600000u; }
 
-static bool have_pos(void) { return s_c.lat || s_c.lon; }
+static bool have_pos(void) { return s_gps_ok || s_c.lat || s_c.lon; }
+
+static int32_t my_lat(void) { return s_gps_ok ? s_gps_lat : s_c.lat; }
+static int32_t my_lon(void) { return s_gps_ok ? s_gps_lon : s_c.lon; }
 
 static bool same(const char *a, const char *b)
 {
 	while (*a && *a == *b)
 		a++, b++;
 	return *a == *b;
+}
+
+static void say(const char *t);
+
+/* ------------------------------------------------------- BLE GPS $GPS / $GPRMC / $GPGGA parser */
+/* Decimal degrees (signed) -> 1/100 minute (1 degree = 6000 units), no float. */
+static bool gps_parse_dec(const char *s, int32_t max, int32_t *out)
+{
+	bool neg = false;
+	uint32_t whole = 0, frac = 0, scale = 1;
+	unsigned nw = 0, nf = 0;
+
+	if (*s == '+' || *s == '-') {
+		neg = *s == '-';
+		s++;
+	}
+	if (!*s)
+		return false;
+	while (*s >= '0' && *s <= '9') {
+		if (nw >= 3u)
+			return false;
+		whole = whole * 10u + (uint32_t)(*s - '0');
+		nw++;
+		s++;
+	}
+	if (*s == '.') {
+		s++;
+		while (*s >= '0' && *s <= '9') {
+			if (nf < 5u) {
+				frac = frac * 10u + (uint32_t)(*s - '0');
+				scale *= 10u;
+				nf++;
+			}
+			s++;
+		}
+		if (!nf)
+			return false;
+	}
+	if (*s || (!nw && !nf))
+		return false;
+	{
+		uint32_t u = whole * 6000u + (nf ? (frac * 6000u + scale / 2u) / scale : 0u);
+
+		if (u > (uint32_t)max)
+			return false;
+		*out = neg ? -(int32_t)u : (int32_t)u;
+	}
+	return true;
+}
+
+/* NMEA ddmm.mmmm / dddmm.mmmm (no hemisphere) -> 1/100 minute; minutes must be < 60. */
+static bool gps_parse_ddmm(const char *s, unsigned deg_digits, int32_t max, int32_t *out)
+{
+	uint32_t whole = 0;
+	unsigned nd = 0, hund = 0;
+
+	while (*s >= '0' && *s <= '9') {
+		if (nd >= deg_digits + 2u)
+			return false;
+		whole = whole * 10u + (uint32_t)(*s - '0');
+		nd++;
+		s++;
+	}
+	if (nd != deg_digits + 2u)
+		return false;
+	{
+		uint32_t deg = whole / 100u, min = whole % 100u;
+
+		if (min >= 60u)
+			return false;
+		if (*s == '.') {
+			unsigned d[3] = { 0, 0, 0 }, n = 0;
+
+			s++;
+			while (*s >= '0' && *s <= '9') {
+				if (n < 3u)
+					d[n] = (unsigned)(*s - '0');
+				n++;
+				s++;
+			}
+			if (!n)
+				return false;
+			hund = d[0] * 10u + (n >= 2u ? d[1] : 0u);
+			if (n >= 3u && d[2] >= 5u)
+				hund++;
+		}
+		if (*s)
+			return false;
+		if (hund >= 100u) {
+			hund = 0;
+			if (++min >= 60u) {
+				min = 0;
+				if (++deg > 180u)
+					return false;
+			}
+		}
+		{
+			uint32_t u = deg * 6000u + min * 100u + hund;
+
+			if (u > (uint32_t)max)
+				return false;
+			*out = (int32_t)u;
+		}
+	}
+	return true;
+}
+
+static void gps_field_end(void)
+{
+	s_gps_fl[s_gps_fln] = 0;
+	if (s_gps_field == 0) {
+		if (same(s_gps_fl, "$GPS"))
+			s_gps_type = 1;
+		else if (same(s_gps_fl, "$GPRMC"))
+			s_gps_type = 2;
+		else if (same(s_gps_fl, "$GPGGA"))
+			s_gps_type = 3;
+		else
+			s_gps_type = 0;
+	} else if (s_gps_type == 1u) {
+		if (s_gps_field == 1)
+			s_gps_haslat = gps_parse_dec(s_gps_fl, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 2)
+			s_gps_haslon = gps_parse_dec(s_gps_fl, APRS_LON_MAX, &s_gps_flon);
+	} else if (s_gps_type == 2u) {
+		if (s_gps_field == 2)
+			s_gps_stat = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 3)
+			s_gps_haslat = gps_parse_ddmm(s_gps_fl, 2u, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 4)
+			s_gps_ns = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 5)
+			s_gps_haslon = gps_parse_ddmm(s_gps_fl, 3u, APRS_LON_MAX, &s_gps_flon);
+		else if (s_gps_field == 6)
+			s_gps_ew = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+	} else if (s_gps_type == 3u) {
+		if (s_gps_field == 2)
+			s_gps_haslat = gps_parse_ddmm(s_gps_fl, 2u, APRS_LAT_MAX, &s_gps_flat);
+		else if (s_gps_field == 3)
+			s_gps_ns = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 4)
+			s_gps_haslon = gps_parse_ddmm(s_gps_fl, 3u, APRS_LON_MAX, &s_gps_flon);
+		else if (s_gps_field == 5)
+			s_gps_ew = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+		else if (s_gps_field == 6)
+			s_gps_fq = s_gps_fln ? (uint8_t)s_gps_fl[0] : 0;
+	}
+}
+
+static void gps_line_end(void)
+{
+	bool ok = false;
+	int32_t lat = 0, lon = 0;
+
+	if (s_gps_type == 1u) {
+		if (s_gps_haslat && s_gps_haslon) {
+			lat = s_gps_flat;
+			lon = s_gps_flon;
+			ok = true;
+		}
+	} else if (s_gps_type == 2u || s_gps_type == 3u) {
+		bool fix = s_gps_type == 2u ? s_gps_stat == 'A' : s_gps_fq >= '1' && s_gps_fq <= '8';
+
+		if (fix && s_gps_haslat && s_gps_haslon
+		    && (s_gps_ns == 'N' || s_gps_ns == 'S') && (s_gps_ew == 'E' || s_gps_ew == 'W')) {
+			lat = s_gps_ns == 'S' ? -s_gps_flat : s_gps_flat;
+			lon = s_gps_ew == 'W' ? -s_gps_flon : s_gps_flon;
+			ok = true;
+		}
+	}
+	if (ok) {
+		s_gps_lat = lat;
+		s_gps_lon = lon;
+		s_gps_ms = gAppsUptimeMs;
+		s_gps_ok = true;
+		if (s_vmode)
+			say("GPS UPDATED");      /* on the main screen: the mode has no list to show the age */
+		else
+			s_redraw = true;
+	}
+	s_gps_line = false;
+	s_gps_skip = false;
+}
+
+static void gps_byte(uint8_t c)
+{
+	if (c == '$') {                      /* a new sentence: resynchronise */
+		s_gps_line = true;
+		s_gps_type = 0;
+		s_gps_field = 0;
+		s_gps_fl[0] = '$';
+		s_gps_fln = 1;
+		s_gps_haslat = s_gps_haslon = false;
+		s_gps_ns = s_gps_ew = s_gps_stat = s_gps_fq = 0;
+		s_gps_flat = s_gps_flon = 0;
+		s_gps_skip = false;
+		return;
+	}
+	if (!s_gps_line)
+		return;
+	if (c == '\r')
+		return;
+	if (c == '\n') {
+		if (!s_gps_skip && s_gps_fln)
+			gps_field_end();
+		gps_line_end();
+		return;
+	}
+	if (c == '*') {
+		if (!s_gps_skip && s_gps_fln)
+			gps_field_end();
+		s_gps_skip = true;
+		return;
+	}
+	if (s_gps_skip)
+		return;
+	if (c == ',') {
+		gps_field_end();
+		s_gps_field++;
+		s_gps_fln = 0;
+		return;
+	}
+	if (s_gps_fln < sizeof s_gps_fl - 1u)
+		s_gps_fl[s_gps_fln++] = (char)c;
+}
+
+static void gps_rx_cb(const uint8_t *d, uint16_t n)
+{
+	for (uint16_t i = 0; i < n; i++) {
+		uint8_t h = (uint8_t)((s_gps_h + 1u) & (GPS_RING - 1u));
+
+		if (h == s_gps_t) {
+			s_gps_ovf = true;
+			continue;
+		}
+		s_gps_ring[s_gps_h] = d[i];
+		s_gps_h = h;
+	}
+	s_gps_rx_ms = gAppsUptimeMs;
+}
+
+static void gps_clear(void)
+{
+	s_gps_h = s_gps_t = 0;
+	s_gps_ovf = false;
+	s_gps_line = false;
+	s_gps_type = s_gps_field = s_gps_fln = 0;
+	s_gps_fl[0] = 0;
+	s_gps_haslat = s_gps_haslon = false;
+	s_gps_ns = s_gps_ew = s_gps_stat = s_gps_fq = 0;
+	s_gps_flat = s_gps_flon = 0;
+	s_gps_skip = false;
+}
+
+static void gps_poll(void)
+{
+	if (!BT_IsAvailable())
+		return;
+	BT_Init(gps_rx_cb);                  /* also re-takes the handler from the core monitor */
+	if (s_gps_ovf)
+		gps_clear();
+	while (s_gps_t != s_gps_h) {
+		uint8_t c = s_gps_ring[s_gps_t];
+
+		s_gps_t = (uint8_t)((s_gps_t + 1u) & (GPS_RING - 1u));
+		gps_byte(c);
+	}
+	/* A "$GPS,lat,lon" without the trailing newline (an intent client): commit once the line has gone idle. */
+	if (s_gps_line && s_gps_type == 1u && s_gps_field >= 2u && s_gps_fln
+	    && gAppsUptimeMs - s_gps_rx_ms >= 200u) {
+		gps_field_end();
+		gps_line_end();
+	}
+}
+
+static void gps_stop(void)
+{
+	if (BT_IsAvailable())
+		BT_Init(0);
+	gps_clear();
 }
 
 static unsigned unread(void)
@@ -235,7 +584,7 @@ static void draw_list(void)
 			for (unsigned k = 0; k < 5u && e->h.kind[k]; k++)
 				b[10u + k] = e->h.kind[k];
 			if (e->h.has_pos && have_pos()) {
-				o = dist_text(v, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), 0));
+				o = dist_text(v, APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), 0));
 				put(o, miles() ? "MI" : "KM");
 			} else
 				age_text(v, gAppsUptimeMs - e->t);
@@ -254,7 +603,11 @@ static void draw_list(void)
 		put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
 		bottom(b);
 	} else {
-		APRS_CallText(b, &s_c);
+		o = APRS_CallText(b, &s_c);
+		if (s_gps_ok) {
+			o = put(o, " GPS ");
+			age_text(o, gAppsUptimeMs - s_gps_ms);
+		}
 		bottom(b);
 	}
 }
@@ -293,7 +646,7 @@ static void draw_detail(void)
 		line(ROW_Y(2), b, COLOR_TEXT);
 		if (have_pos()) {
 			uint16_t brg;
-			uint32_t d = APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), &brg);
+			uint32_t d = APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), &brg);
 			o = dist_text(b, d);
 			o = put(o, miles() ? " MI  BRG " : " KM  BRG ");
 			APPS_PutInt(o, brg);
@@ -379,7 +732,7 @@ static void draw_read(void)
 	bottom("MENU ANSWER EXIT BACK");
 }
 
-static const char *const MODE_NAME[2] = { "1200/1800", "1200/2400" };
+static const char *const MODE_NAME[2] = { "1200/2200", "1200/2400" };
 static const char *const EVERY_NAME[4] = { "OFF", "10 MIN", "20 MIN", "30 MIN" };
 
 static void set_value(char *o, unsigned row)
@@ -392,6 +745,18 @@ static void set_value(char *o, unsigned row)
 		if (!s_freq)
 			put(o + 1, " AUTO");
 		break;
+	case S_REGION: {
+		uint8_t r = region_of_freq();
+
+		if (r == R_AUTO) {
+			o = put(o, "AUTO ");
+			put(o, TXLOCK_RegionName(TXLOCK_Region()));
+		} else if (r == 0xFFu)
+			put(o, "CUSTOM");
+		else
+			put(o, REGIONS[r].label);
+		break;
+	}
 	case S_CALL:   put(o, s_c.call[0] ? s_c.call : "NOT SET"); break;
 	case S_SSID:   APPS_PutInt(o, s_c.ssid); break;
 	case S_ICON:   put(o, APRS_IconName(s_c.icon)); break;
@@ -443,20 +808,21 @@ static void edit_value(char *o, unsigned row)
 
 static void draw_set(void)
 {
-	static const char *const LABEL[S_N] = { "FREQ", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
+	static const char *const LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE" };
 
+	title();                             /* the frequency in the title follows FREQ/REGION edits */
 	for (unsigned r = 0; r < S_N; r++) {
 		char b[24], *o = put(b, LABEL[r]);
 		uint16_t bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
 		uint16_t fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
-		uint8_t y = (uint8_t)(15u + 12u * r);
+		uint8_t y = (uint8_t)(15u + 11u * r);
 
 		o = pad(o, b, 8);
 		if (s_view == V_EDIT && r == s_row)
 			edit_value(o, r);
 		else
 			set_value(o, r);
-		ST7735S_FillRect(0, y, LCD_WIDTH, 12, bg);
+		ST7735S_FillRect(0, y, LCD_WIDTH, 11, bg);
 		UI_PrintString(b, 2, (uint8_t)(y + 2u), fg, bg, 1);
 	}
 	if (s_view != V_EDIT)
@@ -488,6 +854,97 @@ static void draw(bool full)
 }
 
 /* ------------------------------------------------------------------ sending */
+/* Workaround for NRFB 1.0.26 (BK4819 0x4829): RADIO_SendAfsk calls
+ * BK4819_TxMonitor(true), whose REG_48 = 0xB8A2 write kills the tone
+ * modulation on the air. RADIO_TxTone(17, false) takes the same single-tone
+ * TxToneMode path with the monitor off; key Bell 202 1200/2200 at 1200 baud
+ * directly on REG_71/REG_72 with the core's HDLC/NRZI and pacing rules. */
+#define AFSK_MARK_HZ  1200u
+#define AFSK_SPACE_HZ 2200u
+
+static uint16_t tx_tone_word(uint16_t hz)
+{
+	return (uint16_t)(((uint32_t)hz * 1032444u + 50000u) / 100000u);
+}
+
+static void aprs_tx_start(Ax25Tx_t *t, const uint8_t *frame, unsigned len, unsigned pre, unsigned post)
+{
+	t->p = frame;
+	t->n = (uint16_t)len;
+	t->i = 0;
+	t->pre = (uint16_t)(pre ? pre : 1u);
+	t->post = (uint16_t)(post ? post : 1u);
+	t->bit = 8;
+	t->ones = 0;
+	t->flag = t->stuff = t->done = false;
+	t->level = true;
+}
+
+static int aprs_tx_next(Ax25Tx_t *t)
+{
+	int b;
+
+	if (t->stuff) {
+		t->stuff = false;
+		t->ones = 0;
+		b = 0;
+	} else {
+		if (t->bit >= 8u) {
+			if (t->pre) {
+				t->pre--;
+				t->byte = 0x7Eu;
+				t->flag = true;
+			} else if (t->i < t->n) {
+				t->byte = t->p[t->i++];
+				t->flag = false;
+			} else if (t->post) {
+				t->post--;
+				t->byte = 0x7Eu;
+				t->flag = true;
+			} else {
+				t->done = true;
+				return -1;
+			}
+			t->bit = 0;
+		}
+		b = t->byte >> t->bit++ & 1;
+		if (t->flag)
+			t->ones = 0;
+		else if (b) {
+			if (++t->ones == 5u)
+				t->stuff = true;
+		} else
+			t->ones = 0;
+	}
+	if (!b)
+		t->level = !t->level;
+	return t->level ? 1 : 0;
+}
+
+static bool send_afsk(const uint8_t *frame, unsigned len, unsigned pre)
+{
+	Ax25Tx_t t;
+	const uint16_t mark = tx_tone_word(AFSK_MARK_HZ), space = tx_tone_word(AFSK_SPACE_HZ);
+	uint32_t t0, tps = SYSTEM_TicksPerSec(), k = 0;
+	int lv;
+
+	if (!RADIO_TxTone(17, false))
+		return false;
+	aprs_tx_start(&t, frame, len, pre, 3u);
+	t0 = SYSTEM_Raw();
+	while ((lv = aprs_tx_next(&t)) >= 0) {
+		BK4819_WriteRegister(0x71, lv ? mark : space);
+		BK4819_WriteRegister(0x72, 0);
+		k++;
+		while (SYSTEM_Raw() - t0 < k * (tps / 8u) / 150u)  /* k / 1200 s */
+			;
+		if (!(k & 63u))
+			SYSTEM_WatchdogClear();
+	}
+	RADIO_TxToneOff();
+	return true;
+}
+
 /* on the air now, through the usual transmit checks; done: what to say then (0: nothing, nor why not) */
 static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 {
@@ -502,7 +959,7 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 	if (ok) {
 		if (!s_vmode)
 			line(118, "SENDING...", COLOR_TX);
-		RADIO_SendAfsk(f, n, PRE_FLAGS);
+		(void)send_afsk(f, n, PRE_FLAGS);
 		RADIO_EndTx();
 	}
 	gVfo.tx_tone = tone;
@@ -523,8 +980,14 @@ static bool tx_frame(const uint8_t *f, unsigned n, const char *done)
 static void send_beacon(void)
 {
 	uint8_t f[128];
-	unsigned n = APRS_BuildBeacon(&s_c, f, sizeof f);
+	AprsConf_t c = s_c;
+	unsigned n;
 
+	if (s_gps_ok) {
+		c.lat = s_gps_lat;
+		c.lon = s_gps_lon;
+	}
+	n = APRS_BuildBeacon(&c, f, sizeof f);
 	s_beacon_ms = every_ms();
 	if (!n)
 		say("NO CALL SIGN SET");
@@ -666,7 +1129,7 @@ static void pop(const Heard_t *e)
 	*o = 0;
 	if (e->h.has_pos && have_pos()) {
 		uint16_t brg;
-		o = dist_text(o, APRS_Distance(s_c.lat, s_c.lon, e->h.lat, e->h.lon, miles(), &brg));
+		o = dist_text(o, APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), &brg));
 		o = put(o, miles() ? "MI " : "KM ");
 		put(o, &DIR[(unsigned)((brg + 22u) / 45u) % 8u * 3u]);
 	} else
@@ -770,6 +1233,7 @@ static void vm_end(void)
 {
 	if (!s_vmode)
 		return;
+	gps_stop();
 	FSKRX_Stop();
 	RADIO_Apply();
 	s_vmode = false;
@@ -784,6 +1248,7 @@ static void vm_tick(bool run)
 		vm_end();
 		return;
 	}
+	gps_poll();
 	if ((n = FSKRX_Poll(&f)) != 0)
 		heard(f, n);
 	timers(true);
@@ -807,6 +1272,7 @@ static void vm_start(void)
 {
 	vm_regs();
 	start(false);
+	gps_clear();
 	s_vmode = true;
 }
 
@@ -818,6 +1284,20 @@ static uint8_t choice(int by)
 	case S_SSID:   return s_c.ssid = (uint8_t)((s_c.ssid + 16 + by) & 15);
 	case S_ICON:   return s_c.icon = (uint8_t)((s_c.icon + (int)APRS_ICONS + by) % (int)APRS_ICONS);
 	case S_BEACON: return s_c.every = (uint8_t)((s_c.every + 4 + by) & 3);
+	case S_REGION: {
+		uint8_t r = region_of_freq();
+		int idx = r == 0xFFu ? 0 : (int)r;
+
+		if (by) {
+			idx += by;
+			if (idx < 0)
+				idx += R_N;
+			else if (idx >= R_N)
+				idx -= R_N;
+			s_freq = REGIONS[idx].freq;
+		}
+		return (uint8_t)idx;
+	}
 	default:
 		if (by) {
 			s_mode ^= 1u;
@@ -833,6 +1313,7 @@ static void edit_start(void)
 {
 	s_view = V_EDIT;
 	s_ed_n = 0;
+	s_old_freq = s_freq;
 	if (!typed_row())
 		s_old = choice(0);
 	else if (s_row == S_CALL) {
@@ -916,6 +1397,8 @@ static void edit_key(KEY_Code_t k)
 				s_c.icon = s_old;
 			else if (s_row == S_BEACON)
 				s_c.every = s_old;
+			else if (s_row == S_REGION)
+				s_freq = s_old_freq;
 			else if (s_mode != s_old)
 				(void)choice(1);
 			s_view = V_SET;
@@ -1129,6 +1612,7 @@ static void enter(void)
 	gVfo.ptt_id = 0;
 	RADIO_Apply();
 	start(true);
+	gps_clear();
 #if DEBUGGING
 	gMonApp = mon;
 #endif
@@ -1148,6 +1632,7 @@ static void leave(void)
 			vm_end();
 		return;
 	}
+	gps_stop();
 	FSKRX_Stop();
 #if DEBUGGING
 	gMonApp = 0;
@@ -1260,7 +1745,7 @@ static AppsResult_t key(KEY_Code_t k)
 	else if (k == KEY_0) {
 		s_mode ^= 1u;
 		FSKRX_Start(s_mode);
-		say(s_mode ? "RX FFSK 1200/2400" : "RX FFSK 1200/1800");
+		say(s_mode ? "RX 1200/2400" : "RX 1200/2200");
 	}
 	s_redraw = true;
 	return APPS_STAY;
@@ -1269,8 +1754,10 @@ static AppsResult_t key(KEY_Code_t k)
 static AppsResult_t tick(bool full)
 {
 	const uint8_t *f;
-	unsigned n = FSKRX_Poll(&f);
+	unsigned n;
 
+	gps_poll();
+	n = FSKRX_Poll(&f);
 	if (n)
 		heard(f, n);
 #if DEBUGGING

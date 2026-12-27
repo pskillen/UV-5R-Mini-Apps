@@ -1,29 +1,28 @@
 {
   "name": "DMR",
   "title": "DMR (experimental)",
-  "version": "1.1",
+  "version": "1.6",
   "category": "Listen",
-  "description": "Experimental: not yet tried on a radio. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
+  "description": "Experimental: real DMR calls have been read on one radio; a weak call is hard to understand, and the screen says how well the voice comes in. DMR from the receive-audio wire: the colour code, and in each of the two time slots who talks to which talkgroup and the name they send, with the voice on the speaker; text messages; follows the calls of Tier III, Capacity Plus and Connect Plus trunked systems (tried on a PC only). Scans the memory channels and stays where someone talks. Encrypted calls and data are marked and stay unread. Receive only. Or set MODULATION to DMR and the main screen plays DMR voice on its frequency.",
   "sources": [
     "dmr.c",
     "dmrrx.c",
     "dmrdata.c",
     "dmri.h",
     "dmr.h",
+    "amend.c",
     "avoice.c",
     "avoice.h",
     "mbe_mbelib.c",
     "mbe_ambe3600x2450.c",
-    "mbe_ecc.c",
     "mbe_sys.h",
     "mbelib.h",
     "mbelib_const.h",
-    "ambe3600x2450_const.h",
-    "ecc_const.h"
+    "ambe3600x2450_const.h"
   ],
   "picture": "dmr.png",
   "needs": "APP_ModeSay",
-  "warning": "Experimental: tested on a PC and in an emulator only, never on a radio or a real DMR signal.",
-  "news": "Talker names, text messages, trunked systems",
+  "warning": "Experimental: real DMR calls have been read on one radio. A weak call is still hard to understand.",
+  "news": "Weak signals read much better and cut out less; clearer voice, less muffled and robotic, at an even loudness; A weak idle channel stays silent (it sounded like jumbled speech); No more restart with Bluetooth off; steadier voice, and still clear in a long call; the squelch no longer cuts a call",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)"
 }

@@ -4,8 +4,9 @@
  * same rules as the system's ZONES_Check, lists the zones that have a filled channel, and sets the selected side
  * only. The title names that side. No key changes side. Nothing here writes the flash: set saves through the system.
  *
- * Screen 1: ALL CHANNELS, then each zone ("3 HILLS 12"). UP/DOWN move, 0-9 jump (two digits for 10-24), MENU sets
- * the zone and leaves, V/M opens screen 2, EXIT leaves with nothing changed.
+ * Screen 1: ALL CHANNELS, then each zone ("3 HILLS 12"), nine rows. UP/DOWN move, 0-9 jump (two digits for 10-24),
+ * MENU sets the zone and leaves, V/M opens screen 2, EXIT leaves with nothing changed. The bottom row is the key help
+ * (MENU and EXIT), or a notice while there is one (a number being typed, the side on VFO). Numbers have two digits.
  * Screen 2: that zone's filled channels ("012 CITY RPTR", or the frequency when the channel has no name). MENU sets
  * the zone and leaves on that channel. EXIT goes back to the list.
  * A side that is on VFO is not set: MENU says so. A table the system has not taken makes set return false. */
@@ -13,13 +14,13 @@
 #include "app/userapp.h"
 #include "driver/extflash.h"
 
-#define APP_VERSION "2.0"
+#define APP_VERSION "2.1"
 
 #define SLOTS   999u
 #define MAXZ    24u
 #define NAMES   0x200u
 #define MAPS    0x400u
-#define ROWS    6
+#define ROWS    9                           /* the list: rows 0-8; row 9 the key help, or a notice */
 
 enum { T_NO = 0, T_NONE, T_BAD, T_OK, T_REFUSED };
 enum { P_READ = 0, P_LIST, P_CHANS };
@@ -223,15 +224,12 @@ static void row_text(char *b, unsigned zone, unsigned cur)
 
 	*p++ = zone == cur ? '*' : ' ';
 	*p++ = ' ';
-	if (!zone) {
-		name_of(0, p);
-		return;
-	}
-	if (zone > 9)
-		*p++ = (char)('0' + zone / 10);
+	*p++ = (char)('0' + zone / 10);       /* two digits, as the menu's and the channels' numbers */
 	*p++ = (char)('0' + zone % 10);
 	*p++ = ' ';
 	p = name_of(zone, p);
+	if (!zone)
+		return;
 	while (p < b + 18)
 		*p++ = ' ';
 	{
@@ -273,10 +271,7 @@ static void draw_list(bool full)
 		Put(Put(b, "SIDE "), s_side == 'B' ? "B IS ON VFO" : "A IS ON VFO");
 	} else
 		b[0] = 0;
-	Print(6, b, s_vfo ? COLOR_WARN : COLOR_TEXT);
-	Print(7, "", COLOR_TEXT);
-	Print(8, "MENU USE  UP/DN MOVE", COLOR_DIM);
-	Print(9, "V/M LIST  EXIT BACK", COLOR_DIM);
+	Print(9, b[0] ? b : "MENU ENTER  EXIT BACK", s_vfo ? COLOR_WARN : b[0] ? COLOR_TEXT : COLOR_DIM);
 }
 
 static void message(const char *a, const char *b, const char *c, const char *d)
@@ -426,10 +421,7 @@ static void draw_chans(bool full)
 		Put(Put(b, "SIDE "), s_side == 'B' ? "B IS ON VFO" : "A IS ON VFO");
 	else
 		b[0] = 0;
-	Print(6, b, s_vfo ? COLOR_WARN : COLOR_TEXT);
-	Print(7, "", COLOR_TEXT);
-	Print(8, "MENU USE  UP/DN MOVE", COLOR_DIM);
-	Print(9, "EXIT BACK", COLOR_DIM);
+	Print(9, b[0] ? b : "MENU ENTER  EXIT BACK", s_vfo ? COLOR_WARN : b[0] ? COLOR_TEXT : COLOR_DIM);
 }
 
 /* MENU. On VFO, say so and set nothing. set false: the radio has not taken the table. */

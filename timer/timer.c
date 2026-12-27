@@ -169,4 +169,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("TIMER", enter, key, tick, leave, false, true,
-	"MENU    START / STOP\n*       RESET\n=       STOPWATCH OR\n        COUNTDOWN\n0-9     MIN MIN SEC SEC\n#       AGAIN AT ZERO\nEXIT    LEAVE", 0);
+	"MENU  START/STOP\n*  RESET\n=  STOPWATCH OR TIMER\n0-9  MIN MIN SEC SEC\n#  AGAIN AT ZERO\nEXIT  LEAVE", 0);

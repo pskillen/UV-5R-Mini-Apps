@@ -1,7 +1,7 @@
 {
   "name": "AUDIO LINK",
   "title": "Audio link",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Bluetooth",
   "description": "Sends what the radio hears to your phone over Bluetooth; press Listen on the Remote page to hear it. Analog sound comes from the receive-audio wire while the main screen has the squelch open. While a digital mode runs (MODULATION), only the decoded voice goes out. MENU turns it on and off. About 4.4 KB/s, phone-call quality. Bluetooth headphones can't play it: the radio only has Bluetooth LE.",
   "system": "1.0.18",

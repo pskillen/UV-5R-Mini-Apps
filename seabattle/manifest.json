@@ -1,0 +1,11 @@
+{
+  "name": "SEA BATTLE",
+  "title": "Sea Battle",
+  "version": "1.0",
+  "author": "@DC7LR",
+  "category": "Games",
+  "description": "8x8 naval battle against a hunt-and-target AI.",
+  "source": "seabattle.c",
+  "picture": "seabattle.png",
+  "quiet": true
+}

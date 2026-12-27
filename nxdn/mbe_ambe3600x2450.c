@@ -23,126 +23,43 @@
 #include "mbelib.h"
 #include "ambe3600x2450_const.h"
 
-void
-mbe_dumpAmbe2450Data (char *ambe_d)
+/* Open UV-5R Mini: only this one of the file's functions is used. The code words are read in amend.c, and avoice.c calls it. */
+/* Open UV-5R Mini: bits 24 to 48 have no protection, and p1 says how likely each is a 1. Where they pick a line of a table, its
+   mean over the lines they may mean is taken, each as likely as its bits: near a right one, where the likeliest alone would often be
+   a wrong one and the voice flicker from frame to frame. */
+static float
+mbe_mean (const float *tab, int width, int col, int line, const float *w, int n)
 {
-
   int i;
-  char *ambe;
+  float sum = 0;
 
-  ambe = ambe_d;
-  for (i = 0; i < 49; i++)
+  for (i = 0; i < n; i++)
     {
-      printf ("%i", *ambe);
-      ambe++;
+      sum += w[i] * tab[(line + i) * width + col];
     }
-  printf (" ");
+  return sum;
 }
 
-void
-mbe_dumpAmbe3600x2450Frame (char ambe_fr[4][24])
+/* the weights of the 2^n lines that n bits pick, the first the highest */
+static void
+mbe_weights (float *w, const float *p1, const unsigned char *bit, int n)
 {
+  int i, k;
 
-  int j;
-
-  // c0
-  printf ("ambe_fr c0: ");
-  for (j = 23; j >= 0; j--)
+  w[0] = 1;
+  for (k = 0; k < n; k++)
     {
-      printf ("%i", ambe_fr[0][j]);
+      float p = p1[bit[k] - 24];
+      for (i = (1 << k) - 1; i >= 0; i--)
+        {
+          w[2 * i + 1] = w[i] * p;
+          w[2 * i] = w[i] * (1.0F - p);
+        }
     }
-  printf (" ");
-  // c1
-  printf ("ambe_fr c1: ");
-  for (j = 22; j >= 0; j--)
-    {
-      printf ("%i", ambe_fr[1][j]);
-    }
-  printf (" ");
-  // c2
-  printf ("ambe_fr c2: ");
-  for (j = 10; j >= 0; j--)
-    {
-      printf ("%i", ambe_fr[2][j]);
-    }
-  printf (" ");
-  // c3
-  printf ("ambe_fr c3: ");
-  for (j = 13; j >= 0; j--)
-    {
-      printf ("%i", ambe_fr[3][j]);
-    }
-  printf (" ");
 }
 
 int
-mbe_eccAmbe3600x2450C0 (char ambe_fr[4][24])
-{
-
-  int j, errs;
-  char in[23], out[23];
-
-  for (j = 0; j < 23; j++)
-    {
-      in[j] = ambe_fr[0][j + 1];
-    }
-  errs = mbe_golay2312 (in, out);
-  // ambe_fr[0][0] should be the C0 golay24 parity bit.
-  // TODO: actually test that here...
-  for (j = 0; j < 23; j++)
-    {
-      ambe_fr[0][j + 1] = out[j];
-    }
-
-  return (errs);
-}
-
-int
-mbe_eccAmbe3600x2450Data (char ambe_fr[4][24], char *ambe_d)
-{
-
-  int j, errs;
-  char *ambe, gin[24], gout[24];
-
-  ambe = ambe_d;
-  // just copy C0
-  for (j = 23; j > 11; j--)
-    {
-      *ambe = ambe_fr[0][j];
-      ambe++;
-    }
-
-  // ecc and copy C1
-  for (j = 0; j < 23; j++)
-    {
-      gin[j] = ambe_fr[1][j];
-    }
-  errs = mbe_golay2312 (gin, gout);
-  for (j = 22; j > 10; j--)
-    {
-      *ambe = gout[j];
-      ambe++;
-    }
-
-  // just copy C2
-  for (j = 10; j >= 0; j--)
-    {
-      *ambe = ambe_fr[2][j];
-      ambe++;
-    }
-
-  // just copy C3
-  for (j = 13; j >= 0; j--)
-    {
-      *ambe = ambe_fr[3][j];
-      ambe++;
-    }
-
-  return (errs);
-}
-
-int
-mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
+mbe_decodeAmbe2450Parms (char *ambe_d, const float *p1, mbe_parms * cur_mp, mbe_parms * prev_mp)
 {
 
   int ji, i, j, k, l, L, L9, m, am, ak;
@@ -153,7 +70,9 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   int silence;
   int Ji[5], jl;
   float deltaGamma, BigGamma;
-  float unvc, rconst;
+  float unvc, rconst, w[32];
+  static const unsigned char B2[] = { 36 }, B3[] = { 40 }, B4[] = { 41, 42, 43 }, B5[] = { 24, 25, 26, 27, 44 },
+    B6[] = { 28, 29, 30, 45 }, B7[] = { 31, 32, 33, 46 }, B8[] = { 34, 47, 48 };
 
   silence = 0;
 
@@ -266,7 +185,8 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   b2 |= ambe_d[11]<<1;
   b2 |= ambe_d[36];
 
-  deltaGamma = AmbeDg[b2];
+  mbe_weights (w, p1, B2, 1);
+  deltaGamma = mbe_mean (AmbeDg, 1, 0, b2 & ~1, w, 2);
   cur_mp->gamma = deltaGamma + ((float) 0.5 * prev_mp->gamma);
 #ifdef AMBE_DEBUG
   printf ("b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, prev_mp->gamma);
@@ -287,9 +207,10 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   b3 |= ambe_d[18]<<2;
   b3 |= ambe_d[19]<<1;
   b3 |= ambe_d[40];
-  Gm[2] = AmbePRBA24[b3][0];
-  Gm[3] = AmbePRBA24[b3][1];
-  Gm[4] = AmbePRBA24[b3][2];
+  mbe_weights (w, p1, B3, 1);
+  Gm[2] = mbe_mean (&AmbePRBA24[0][0], 3, 0, b3 & ~1, w, 2);
+  Gm[3] = mbe_mean (&AmbePRBA24[0][0], 3, 1, b3 & ~1, w, 2);
+  Gm[4] = mbe_mean (&AmbePRBA24[0][0], 3, 2, b3 & ~1, w, 2);
 
   // load b4 from ambe_d
   b4 = 0;
@@ -300,10 +221,11 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   b4 |= ambe_d[41]<<2;
   b4 |= ambe_d[42]<<1;
   b4 |= ambe_d[43];
-  Gm[5] = AmbePRBA58[b4][0];
-  Gm[6] = AmbePRBA58[b4][1];
-  Gm[7] = AmbePRBA58[b4][2];
-  Gm[8] = AmbePRBA58[b4][3];
+  mbe_weights (w, p1, B4, 3);
+  Gm[5] = mbe_mean (&AmbePRBA58[0][0], 4, 0, b4 & ~7, w, 8);
+  Gm[6] = mbe_mean (&AmbePRBA58[0][0], 4, 1, b4 & ~7, w, 8);
+  Gm[7] = mbe_mean (&AmbePRBA58[0][0], 4, 2, b4 & ~7, w, 8);
+  Gm[8] = mbe_mean (&AmbePRBA58[0][0], 4, 3, b4 & ~7, w, 8);
 
 #ifdef AMBE_DEBUG
   printf ("b3: %i Gm[2]: %f Gm[3]: %f Gm[4]: %f b4: %i Gm[5]: %f Gm[6]: %f Gm[7]: %f Gm[8]: %f\n", b3, Gm[2], Gm[3], Gm[4], b4, Gm[5], Gm[6], Gm[7], Gm[8]);
@@ -388,6 +310,7 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
   // Load Ci,k with the values from the HOC tables
   // there appear to be a couple typos in eq. 37 so we will just do what makes sense
   // (3 <= k <= Ji and k<=6)
+  mbe_weights (w, p1, B5, 5);
   for (k = 3; k <= Ji[1]; k++)
     {
       if (k > 6)
@@ -396,12 +319,13 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
         }
       else
         {
-          Cik[1][k] = AmbeHOCb5[b5][k - 3];
+          Cik[1][k] = mbe_mean (&AmbeHOCb5[0][0], 4, k - 3, 0, w, 32);
 #ifdef AMBE_DEBUG
           printf ("C1,%i: %f ", k, Cik[1][k]);
 #endif
         }
     }
+  mbe_weights (w, p1, B6, 4);
   for (k = 3; k <= Ji[2]; k++)
     {
       if (k > 6)
@@ -410,12 +334,13 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
         }
       else
         {
-          Cik[2][k] = AmbeHOCb6[b6][k - 3];
+          Cik[2][k] = mbe_mean (&AmbeHOCb6[0][0], 4, k - 3, 0, w, 16);
 #ifdef AMBE_DEBUG
           printf ("C2,%i: %f ", k, Cik[2][k]);
 #endif
         }
     }
+  mbe_weights (w, p1, B7, 4);
   for (k = 3; k <= Ji[3]; k++)
     {
       if (k > 6)
@@ -424,12 +349,13 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
         }
       else
         {
-          Cik[3][k] = AmbeHOCb7[b7][k - 3];
+          Cik[3][k] = mbe_mean (&AmbeHOCb7[0][0], 4, k - 3, 0, w, 16);
 #ifdef AMBE_DEBUG
           printf ("C3,%i: %f ", k, Cik[3][k]);
 #endif
         }
     }
+  mbe_weights (w, p1, B8, 3);
   for (k = 3; k <= Ji[4]; k++)
     {
       if (k > 6)
@@ -438,7 +364,7 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
         }
       else
         {
-          Cik[4][k] = AmbeHOCb8[b8][k - 3];
+          Cik[4][k] = mbe_mean (&AmbeHOCb8[0][0], 4, k - 3, 0, w, 8);
 #ifdef AMBE_DEBUG
           printf ("C4,%i: %f ", k, Cik[4][k]);
 #endif
@@ -552,134 +478,6 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
     }
 
   return (0);
-}
-
-void
-mbe_demodulateAmbe3600x2450Data (char ambe_fr[4][24])
-{
-  int i, j, k;
-  unsigned short pr[115];
-  unsigned short foo = 0;
-
-  // create pseudo-random modulator
-  for (i = 23; i >= 12; i--)
-    {
-      foo <<= 1;
-      foo |= ambe_fr[0][i];
-    }
-  pr[0] = (16 * foo);
-  for (i = 1; i < 24; i++)
-    {
-      pr[i] = (173 * pr[i - 1]) + 13849 - (65536 * (((173 * pr[i - 1]) + 13849) / 65536));
-    }
-  for (i = 1; i < 24; i++)
-    {
-      pr[i] = pr[i] / 32768;
-    }
-
-  // demodulate ambe_fr with pr
-  k = 1;
-  for (j = 22; j >= 0; j--)
-    {
-      ambe_fr[1][j] = ((ambe_fr[1][j]) ^ pr[k]);
-      k++;
-    }
-}
-
-void
-mbe_processAmbe2450Dataf (float *aout_buf, int *errs, int *errs2, char *err_str, char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality)
-{
-
-  int i, bad;
-
-  for (i = 0; i < *errs2; i++)
-    {
-      *err_str = '=';
-      err_str++;
-    }
-
-  bad = mbe_decodeAmbe2450Parms (ambe_d, cur_mp, prev_mp);
-  if (bad == 2)
-    {
-      // Erasure frame
-      *err_str = 'E';
-      err_str++;
-      cur_mp->repeat = 0;
-    }
-  else if (bad == 3)
-    {
-      // Tone Frame
-      *err_str = 'T';
-      err_str++;
-      cur_mp->repeat = 0;
-    }
-  else if (*errs2 > 3)
-    {
-      mbe_useLastMbeParms (cur_mp, prev_mp);
-      cur_mp->repeat++;
-      *err_str = 'R';
-      err_str++;
-    }
-  else
-    {
-      cur_mp->repeat = 0;
-    }
-
-  if (bad == 0)
-    {
-      if (cur_mp->repeat <= 3)
-        {
-          mbe_moveMbeParms (cur_mp, prev_mp);
-          mbe_spectralAmpEnhance (cur_mp);
-          mbe_synthesizeSpeechf (aout_buf, cur_mp, prev_mp_enhanced, uvquality);
-          mbe_moveMbeParms (cur_mp, prev_mp_enhanced);
-        }
-      else
-        {
-          *err_str = 'M';
-          err_str++;
-          mbe_synthesizeSilencef (aout_buf);
-          mbe_initMbeParms (cur_mp, prev_mp, prev_mp_enhanced);
-        }
-    }
-  else
-    {
-      mbe_synthesizeSilencef (aout_buf);
-      mbe_initMbeParms (cur_mp, prev_mp, prev_mp_enhanced);
-    }
-  *err_str = 0;
-}
-
-void
-mbe_processAmbe2450Data (short *aout_buf, int *errs, int *errs2, char *err_str, char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality)
-{
-  float float_buf[160];
-
-  mbe_processAmbe2450Dataf (float_buf, errs, errs2, err_str, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, uvquality);
-  mbe_floattoshort (float_buf, aout_buf);
-}
-
-void
-mbe_processAmbe3600x2450Framef (float *aout_buf, int *errs, int *errs2, char *err_str, char ambe_fr[4][24], char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality)
-{
-
-  *errs = 0;
-  *errs2 = 0;
-  *errs = mbe_eccAmbe3600x2450C0 (ambe_fr);
-  mbe_demodulateAmbe3600x2450Data (ambe_fr);
-  *errs2 = *errs;
-  *errs2 += mbe_eccAmbe3600x2450Data (ambe_fr, ambe_d);
-
-  mbe_processAmbe2450Dataf (aout_buf, errs, errs2, err_str, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, uvquality);
-}
-
-void
-mbe_processAmbe3600x2450Frame (short *aout_buf, int *errs, int *errs2, char *err_str, char ambe_fr[4][24], char ambe_d[49], mbe_parms * cur_mp, mbe_parms * prev_mp, mbe_parms * prev_mp_enhanced, int uvquality)
-{
-  float float_buf[160];
-
-  mbe_processAmbe3600x2450Framef (float_buf, errs, errs2, err_str, ambe_fr, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, uvquality);
-  mbe_floattoshort (float_buf, aout_buf);
 }
 
 #ifdef __clang__

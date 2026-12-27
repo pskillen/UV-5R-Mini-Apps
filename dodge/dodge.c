@@ -148,4 +148,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("DODGE", enter, key, tick, leave,
-	"4 6     MOVE\nDN/UP   MOVE\nRED     STAY AWAY\nGREEN   5 POINTS\nMENU    PLAY AGAIN\nEXIT    LEAVE");
+	"4 6  MOVE\nUP/DN  MOVE\nRED STAY AWAY\nGREEN 5 POINTS\nMENU  PLAY AGAIN\nEXIT  LEAVE");

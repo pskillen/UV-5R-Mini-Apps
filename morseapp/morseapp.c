@@ -4,6 +4,7 @@
 #define APP_RF "TX"                   /* the app image must declare guarded RF */
 
 static const char *s_why;
+static const LightFeature_t *s_light;
 
 static void enter(void)
 {
@@ -11,6 +12,9 @@ static void enter(void)
 	const RfFeature_t *rf = SYS_Feature(SYS_FEATURE_RF, RF_FEATURE_REV);
 
 	s_why = 0;
+	s_light = SYS_Feature(SYS_FEATURE_LIGHT, LIGHT_FEATURE_REV);
+	if (s_light && s_light->size < offsetof(LightFeature_t, backlight) + sizeof(s_light->backlight))
+		s_light = 0;
 	if (!input || input->size < offsetof(InputFeature_t, release) + sizeof(input->release) ||
 	    !rf || rf->size < offsetof(RfFeature_t, why) + sizeof(rf->why)) {
 		s_why = "CW NEEDS NEW SYSTEM";
@@ -29,9 +33,14 @@ static AppsResult_t key(KEY_Code_t k)
 
 static AppsResult_t tick(bool full)
 {
-	if (CW_Active())
+	if (CW_Active()) {
+		/* The core's idle timer runs in LOCAL and on the waterfall.
+		 * Reassert PB7 only in the foreground. LIGHT_Reset restores the
+		 * core's timer state when the app leaves. Never edit BACKLIGHT. */
+		if (s_light && s_light->backlight)
+			s_light->backlight(true);
 		CW_Tick(full);
-	else if (full) {
+	} else if (full) {
 		Clear("CW RADIO", "");
 		Print(0, s_why, COLOR_WARN);
 	}
@@ -39,5 +48,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("MORSE", enter, key, tick, CW_Close, false, false,
-	"PTT-A/B DIT/DAH\nUP/DN   TUNE\n4 6     KEYER SPEED\n"
-	"1 2 3   QSK/LOCAL/RX\n7 8     A/B/SWAP\n*       WATERFALL\nEXIT    LEAVE", CW_Busy);
+	"1 QSK 2 LOCAL 3 RX\n5 ALL KEYS  EXIT BACK", CW_Busy);

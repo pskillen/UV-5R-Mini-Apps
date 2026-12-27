@@ -1,10 +1,10 @@
 {
   "name": "MORSE",
   "title": "Morse",
-  "version": "1.5",
+  "version": "1.17",
   "category": "Digital",
-  "description": "Opens in CW RADIO with the receiver on. PTT-A and PTT-B are the iambic paddles. UP/DOWN tunes, 4/6 adjusts WPM, 2 is local practice, 3 is receive only, and * opens the waterfall. Requires system RF revision 2.",
-  "system": "1.0.18",
+  "description": "Opens in QSK. A paddle or side PTT can transmit. Five lines show sent and received CW in different colours. Press 2 for local practice, 3 for receive only and 5 for controls.",
+  "system": "1.0.22",
   "id": 8,
   "sources": [
     "morseapp.c",
@@ -13,9 +13,11 @@
     "cw_waterfall.c",
     "cw_waterfall.h",
     "keyer.c",
-    "keyer.h"
+    "keyer.h",
+    "decoder.c",
+    "decoder.h"
   ],
   "picture": "morseapp.png",
-  "news": "Direct QSK entry, separate RX and TX frequencies, and a receive-only waterfall that returns to CW when you tune.",
+  "news": "Decode sent and received CW in different colours",
   "needs": "SYS_Feature"
 }

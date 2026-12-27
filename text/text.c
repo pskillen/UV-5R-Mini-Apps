@@ -3,16 +3,27 @@
  *   5RM  the UV-5R Mini mod by jakegarrett13-afk (radio/txt.h): up to 50 characters, answered by the other radio
  *   K5   the messenger of piotr022's UV_K5_playground: 72 bytes as UV-K5's AirCopy sends them, not answered
  * Each message starts with the radio's name and a colon (3: not). The first after a minute without a packet calls the others' radios: a DTMF code
- * opens TEXT on them (4: not). Keys: 1 write, 2 a ready message, UP/DOWN and MENU read one, 0 clear, EXIT. docs/TEXT.md. Not tried on a radio yet.
+ * opens TEXT on them (4: not). Keys: 1 write, 2 a ready message, UP/DOWN and MENU read one, 0 clear, EXIT. docs/TEXT.md. 5RM tried between two NRFB radios; K5 not yet.
  * The list is kept in the app's 256 bytes of the external flash (SYS_FEATURE_STORE): as many of the newest as fit, loaded
  * when the app opens and saved when it is left (EXIT, the power switch, sleep, a call). A system without the feature keeps
- * nothing. */
+ * nothing.
+ * As a mode (MODULATION: TEXT) it receives 5RM messages on the main screen while the app is closed, and answers them. They
+ * wait in the scratch RAM until the app is opened: switching the radio off before that loses them. */
 #include "app/userapp.h"
+#include "app/scratch.h"
 #include "app/textcore.h"
 #include "app/keys.h"
+#include "driver/bk4819.h"
 #include "radio/radio.h"
 #include "app/appdata.h"
 #include <stddef.h>
+
+#define APP_MODE 1                       /* MODULATION: TEXT (gAppMode) */
+
+/* textcore.c, for the mode */
+void TC_Listen(TextCore_t *t);
+void TC_Deaf(void);
+extern const char *gTcNoReply;
 
 /* The UV-K5's AirCopy: 1200 baud FSK, the sync word the BK4819 starts up with, its own CRC, scrambled. Facts from
  * egzumer's UV-K5 firmware (Apache-2.0). */
@@ -100,17 +111,109 @@ static void load(void)
 	s_kept = hash(b, n);
 }
 
-static void keep(void)
+/* false: the flash refused it and has an older list */
+static bool keep(void)
 {
 	uint8_t b[APPDATA_MAX];
 	uint32_t n, h;
 
 	if (!s_store)
-		return;
+		return true;
 	n = pack(b);
 	h = hash(b, n);
 	if (h != s_kept && s_store->save(KEEP_KEY, b, n))
 		s_kept = h;
+	return h == s_kept;
+}
+
+/* ------------------------------------------------------------------ the messages the mode took
+ * A mode may not write the flash, and this app's RAM is cleared when it opens. So they wait at the end of the scratch RAM, which
+ * outlives both, until the app has them in its own list and that is saved. Another app that uses that RAM, or the power switch,
+ * loses them: the hash says so. */
+#define BOX_MAGIC 0x31424D54u            /* "TMB1" */
+typedef struct {
+	uint32_t magic, hash;
+	uint32_t n;
+	TcMsg_t  msg[TC_MSGS];               /* newest first */
+} Box_t;
+static Box_t *s_box;
+
+static uint32_t box_hash(void) { return hash((const uint8_t *)&s_box->n, sizeof *s_box - offsetof(Box_t, n)); }
+
+static void box_seal(void)
+{
+	s_box->magic = BOX_MAGIC;
+	s_box->hash = box_hash();
+}
+
+static void box_find(void)
+{
+	uint32_t len;
+	uint8_t *p = SCRATCH_Get(&len);      /* a background app ends here, and starts again when no app is open */
+
+	s_box = (Box_t *)(void *)(p + ((len - sizeof *s_box) & ~3u));
+	if (s_box->magic != BOX_MAGIC || s_box->hash != box_hash() || s_box->n > TC_MSGS)
+		memset(s_box, 0, sizeof *s_box);
+}
+
+static void box_put(const TcMsg_t *m)
+{
+	for (unsigned i = TC_MSGS - 1u; i; i--)
+		s_box->msg[i] = s_box->msg[i - 1u];
+	s_box->msg[0] = *m;
+	if (s_box->n < TC_MSGS)
+		s_box->n++;
+	box_seal();
+}
+
+/* on top of the list, which is from the flash */
+static void box_take(void)
+{
+	unsigned k = s_box->n;
+
+	if (!k)
+		return;
+	for (unsigned i = TC_MSGS; i-- > k; )
+		T.msg[i] = T.msg[i - k];
+	for (unsigned i = 0; i < k; i++)
+		T.msg[i] = s_box->msg[i];
+	T.n = (uint8_t)(T.n + k < TC_MSGS ? T.n + k : TC_MSGS);
+}
+
+/* ------------------------------------------------------------------ the mode */
+static bool s_mode;
+static uint16_t s_text_ms;               /* the message's own time on the bottom line, before why there was no reply */
+
+static void mode_end(void)
+{
+	if (s_mode)
+		TC_Deaf();
+	s_mode = false;
+}
+
+static void mode_tick(bool run)
+{
+	if (!run) {
+		mode_end();
+		return;
+	}
+	/* The radio asleep (MENU: SLEEP) has the receiver off for 3 s of every 3.2 (app.c duty_tick). A signal that opens the
+	 * squelch wakes it, but with a receive tone set the packets, which carry none, don't: the message was lost. So the
+	 * receiver goes on again here, and TC_Tick sets the modem. The screen stays off until a message comes. */
+	if (!BK4819_ReadRegister(BK4819_REG_30))
+		RADIO_Apply();
+	TC_Tick(&T);                         /* beeps, wakes the screen and shows the envelope for a message */
+	s_text_ms = s_text_ms > APP_TICK_MS ? (uint16_t)(s_text_ms - APP_TICK_MS) : 0;
+	if (T.n) {
+		for (unsigned i = T.n; i--; )
+			box_put(&T.msg[i]);
+		APP_ModeSay(T.msg[0].text, COLOR_WARN);
+		T.n = 0;
+		s_text_ms = 3000;
+	} else if (gTcNoReply && !s_text_ms) {
+		APP_ModeSay(gTcNoReply, COLOR_TX);
+		gTcNoReply = 0;
+	}
 }
 
 static void enter(void)
@@ -121,14 +224,33 @@ static void enter(void)
 
 static void open(void)
 {
+	bool first = !s_loaded;
+
+	box_find();
+	if (gAppMode) {                      /* as the main screen's mode: leave() follows at once */
+		T.proto = &P5RM;
+		TC_Listen(&T);
+		s_mode = true;
+		return;
+	}
 	load();
+	if (first)
+		box_take();
 	enter();
 }
 
 static void leave(void)
 {
+	if (s_mode) {
+		if (!APP_Background(mode_tick))
+			mode_end();
+		return;
+	}
 	TC_Leave(&T);
-	keep();
+	if (keep() && s_box->n) {            /* the flash has them now */
+		s_box->n = 0;
+		box_seal();
+	}
 	s_store = 0;
 }
 
@@ -165,5 +287,5 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("TEXT", open, key, tick, leave, false, true,
-	"1      WRITE\n2      READY MESSAGES\n3 NAME IN FRONT, OR NOT\n4 OPEN THEIR TEXT, NOT\nUP/DN  PICK   MENU READ\n*      5RM / UV-K5\n0      CLEAR THE LIST\nEXIT   STOP / LEAVE\n"
-	"WRITING: * DELETES\n F 123/ABC  MENU SENDS\n= DELIVERED ! IT WASNT", 0);
+	"1  WRITE\n2  READY MESSAGES\n3  NAME ON/OFF\n4  OPEN ON/OFF\nUP/DN  PICK\nMENU  READ\n*  5RM/UV-K5\n0  CLEAR THE LIST\nEXIT  STOP/LEAVE\n"
+	"WRITING\n*  DELETE\nF  123/ABC\nMENU  SEND\nTHE = IS DELIVERED\n! WAS NOT DELIVERED\nMODULATION: TEXT\nRECEIVES WHEN CLOSED", 0);

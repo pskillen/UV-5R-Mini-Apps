@@ -1,0 +1,11 @@
+{
+  "name": "MINI SIEGE",
+  "title": "Mini Siege",
+  "version": "1.1",
+  "author": "@DC7LR",
+  "category": "Games",
+  "description": "Medieval mini real-time strategy: gather gold, train villagers, swordsmen and knights, build towers and storm the enemy castle. 3 maps, 4 factions, 3 AI levels.",
+  "source": "minisiege.c",
+  "picture": "minisiege.png",
+  "quiet": true
+}

@@ -1,12 +1,12 @@
 {
   "name": "FREQ LIST",
   "title": "Frequency list",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Tools",
   "description": "Calling frequencies, APRS, the ISS, marine, air and licence-free channels. Pick one and the VFO goes there.",
   "system": "1.0.18",
   "id": 20,
   "source": "freqlist.c",
   "picture": "freqlist.png",
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+  "news": "Fixes a line of question marks under the frequency."
 }

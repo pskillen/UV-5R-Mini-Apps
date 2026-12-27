@@ -1,0 +1,13 @@
+{
+  "name": "NZ RPTRS",
+  "title": "NZ Repeaters",
+  "version": "1.2",
+  "author": "@count0nz",
+  "category": "Tools",
+  "description": "New Zealand repeaters, Auckland first: UP/DOWN step through them and each step tunes the radio live, repeater shift and CTCSS tone set. EXIT leaves the radio on that repeater. Includes the National System, calling frequencies and ISS downlinks to listen to.",
+  "system": "1.0.23",
+  "source": "nzrptrs.c",
+  "picture": "nzrptrs.png",
+  "news": "1.2: APRS frequency corrected to NZ 144.575 MHz (was 144.800).",
+  "warning": "Tuning does not make transmitting legal. Amateur bands need a licence."
+}

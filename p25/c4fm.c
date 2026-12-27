@@ -2,7 +2,8 @@
 //
 // C4FM_Feed: a two-stage moving sum, one of 25 samples kept (24 000 a second, 5 a symbol), into a ring. C4FM_Poll: a low pass, then
 // the sync of 24 symbols is looked for by correlation; it gives the timing, the size of a level and the middle, so there is nothing to
-// lock: each frame starts with one. After the published descriptions of TIA-102.BAAA; tests/c4fm_host.py in the firmware checks it.
+// lock: each frame starts with one; in a call, the next is also taken where it is due. A decision-feedback equalizer puts back
+// what a cut low end takes. After the published descriptions of TIA-102.BAAA; tests/c4fm_host.py in the firmware checks it.
 #include "c4fm.h"
 
 #ifdef __clang__                     // the radio: the processor's float unit (the stock firmware uses it too), not the library
@@ -10,6 +11,7 @@
 #endif
 
 void *memset(void *to, int v, __SIZE_TYPE__ n);
+void *memcpy(void *to, const void *from, __SIZE_TYPE__ n);
 
 C4fm_t gC4fm;
 
@@ -17,6 +19,12 @@ C4fm_t gC4fm;
 #define SPS   5u
 #define TAPS  15u
 #define HIST  128u                   // filtered samples kept, a power of two; the sync spans 116
+#define EQF   2u                     // the equalizer: symbols on each side of the one decided,
+#define EQB   3u                     // and how many decided ones it feeds back
+#ifndef NOISE
+#define NOISE   39u                  // wrong bits of the Golay words, over some frames, a per mille / 4: 156; noise gives 170
+#define MISREAD 10u                  // wrong bits of the second to the fourth
+#endif
 
 typedef struct {
 	volatile int16_t  ring[RING];
@@ -31,15 +39,32 @@ typedef struct {
 	uint32_t len, i, nb;             // bits of the frame, the next symbol, bits so far
 	float    a, m, err, frac;        // frac: the symbols' middle, in samples from sym_at (-1/2 to 1/2)
 	float    soft[98];
+	float    wf[2 * EQF + 1], wb[EQB], past[EQB];   // the equalizer's weights, and the last decisions
+	float    good[2 * EQF + 1 + EQB];             // the weights as they were after the last frame that made sense
+	uint8_t  fails;
+	uint32_t fly;                    // where the next frame's sync should end, 0: not known
 	uint8_t  bits[216];              // data bits of the frame, status symbols taken out
 	uint8_t  from[49][4];
 	uint16_t nac_old;
+	uint8_t  was;                    // the last voice frame's kind
+	bool     due;                    // this frame came where a call's next one was due
+	uint8_t  unread, wrong;          // NIDs of the call not read in a row; the voice's wrong bits, a per mille / 4 of the Golay words'
+	int8_t   y[840];                 // the frame's symbols, 16 a level
+	int16_t  tab[256];               // golay_soft's sums
 } Rx_t;
 _Static_assert(sizeof(Rx_t) <= C4FM_ROOM, "C4FM_ROOM");
 static Rx_t *volatile s;
 
+#define MU_SYNC 0.2f                 // how fast the equalizer learns: on a sync, whose symbols are known,
+#define MU_DATA 0.005f               // and on its own decisions (ten times slower than until 1.6: in noise they mislead it)
+#define K_SYNC 0.2f                  // how fast the levels follow the syncs
+#define S_ALONE 0.6f                 // how alike a sync must be: alone,
+#define S_EARLY 0.85f                // before the next is due,
+#define S_DUE 0.25f                  // and where it is due, to be more than noise
+#define UNREAD 2u                    // frames of a call in a row whose NID cannot be read
+#define NIDBAD 11u                   // wrong bits an NID may have
 // a low pass at 2.6 kHz for 24 kHz, from the middle out
-static const float FIR[8] = { 0.2238f, 0.2068f, 0.1513f, 0.0795f, 0.0192f, -0.0116f, -0.0147f, -0.0084f };
+static const float FIR[TAPS / 2u + 1u] = { 0.2238f, 0.2068f, 0.1513f, 0.0795f, 0.0192f, -0.0116f, -0.0147f, -0.0084f };
 
 static const int8_t SYNC[24] = { 3, 3, 3, 3, 3, -3, 3, 3, -3, -3, 3, 3, -3, -3, -3, -3, 3, -3, 3, -3, -3, -3, -3, -3 };
 
@@ -47,8 +72,11 @@ void C4FM_Reset(void *room)
 {
 	s = 0;
 	memset(&gC4fm, 0, sizeof gC4fm);
-	if (room)
+	if (room) {
 		memset(room, 0, sizeof(Rx_t));
+		((Rx_t *)room)->wf[EQF] = 1;                    // the equalizer starts by changing nothing
+		((Rx_t *)room)->good[EQF] = 1;
+	}
 	s = room;
 }
 
@@ -170,9 +198,9 @@ static bool nid(void)
 		w = w << 1 | bit(i);
 	best = nearest(w, nac, 99, &v);
 	best = nearest(w, s->nac_old, best, &v);          // the one before
-	for (unsigned i = 0; best > 11u && i < 12u; i++) // or with one wrong bit in it
+	for (unsigned i = 0; best > NIDBAD && i < 12u; i++) // or with one wrong bit in it
 		best = nearest(w, nac ^ 1u << i, best, &v);
-	if (best > 11u)
+	if (best > NIDBAD)
 		return false;
 	gC4fm.nac = s->nac_old = (uint16_t)(v >> 4);
 	gC4fm.duid = v & 15u;
@@ -235,6 +263,133 @@ static unsigned hex(unsigned w)
 	return w >> 4;
 }
 
+// ---- the voice frame's code words, read by how sure each symbol was: counting wrong bits puts three in a word right, and a weak
+// signal has more ----
+
+// The likeliest word of the Golay code (23,12): v[j] says how much bit j looks like a 1. All 4096 are tried, one data bit changed
+// at a time, the sums looked up by six bits.
+static uint32_t golay_soft(const int8_t v[23], int16_t tab[256])
+{
+	uint32_t row[12], w = 0, pick = 0;
+	int best = -30000;
+
+	for (unsigned i = 0; i < 12u; i++) {
+		uint32_t r = 1u << (i + 11u);
+		for (int k = (int)i + 11; k >= 11; k--)
+			if (r >> k & 1u)
+				r ^= 0xC75u << (k - 11);
+		row[i] = r | 1u << (i + 11u);
+	}
+	for (unsigned t = 0; t < 4u; t++) {
+		int16_t *p = tab + 64u * t;
+		p[0] = 0;
+		for (unsigned i = 0; i < 6u; i++)
+			for (unsigned k = 0; k < 1u << i; k++)
+				p[k + (1u << i)] = (int16_t)(p[k] + (6u * t + i < 23u ? v[6u * t + i] : 0));
+	}
+	for (unsigned n = 1;; n++) {
+		int sum = tab[w & 63u] + tab[64u + (w >> 6 & 63u)] + tab[128u + (w >> 12 & 63u)] + tab[192u + (w >> 18)];
+		if (sum > best) {
+			best = sum;
+			pick = w;
+		}
+		if (n == 4096u)
+			break;
+		w ^= row[__builtin_ctz(n)];
+	}
+	return pick;
+}
+
+// The Hamming code (15,11): of the changes that make a right word of it (one bit, or two), the one of the least sure bits.
+static uint32_t hamming_soft(const int8_t v[15])
+{
+	static const uint8_t H[15] = { 1, 2, 4, 8, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15 };    // what each bit adds to the check, bit 0 first
+	uint32_t w = 0, flip = 0;
+	unsigned sy = 0;
+	int least = 30000;
+
+	for (unsigned i = 0; i < 15u; i++)
+		if (v[i] > 0) {
+			w |= 1u << i;
+			sy ^= H[i];
+		}
+	for (unsigned i = 0; sy && i < 15u; i++) {
+		int a = v[i] < 0 ? -v[i] : v[i];
+		if (H[i] == sy && a < least) {
+			least = a;
+			flip = 1u << i;
+		}
+		for (unsigned j = 0; j < i; j++) {
+			int b = a + (v[j] < 0 ? -v[j] : v[j]);
+			if ((H[i] ^ H[j]) == (int)sy && b < least) {
+				least = b;
+				flip = 1u << i | 1u << j;
+			}
+		}
+	}
+	return w ^ flip;
+}
+
+// A voice frame's 72 symbols to its 144 bits, the wrong ones put right. The layout is voice.c's: each word takes one bit of a dibit,
+// three dibits on, then the other bit of the next. The words after the first are mixed with bits made from the first one's.
+static void mend(const int8_t *y, uint8_t out[18])
+{
+	static const uint8_t RUN[8][6] = { { 0, 23, 1 }, { 69, 1, 0, 0, 22, 0 }, { 66, 2, 0, 1, 21, 1 }, { 64, 3, 0, 1, 20, 0 },
+	                                   { 61, 4, 0, 2, 11, 1 }, { 35, 13, 0, 2, 2, 0 }, { 8, 15, 0 }, { 53, 7, 1 } };
+	uint8_t at[23], raw[18];
+	int8_t v[23];
+	uint32_t p = 0;
+	unsigned bad = 0, first = 0;
+
+	for (unsigned i = 0; i < 18u; i++)
+		raw[i] = out[i] = 0;
+	for (unsigned i = 0; i < 72u; i++) {
+		unsigned d = y[i] < 0 ? 2u : 0u, m = (unsigned)(y[i] < 0 ? -y[i] : y[i]);
+		raw[i >> 2] |= (uint8_t)((d | (m >= 32u)) << (6u - 2u * (i & 3u)));
+	}
+	for (unsigned c = 0; c < 8u; c++) {
+		unsigned len = c < 4u ? 23u : c < 7u ? 15u : 7u, k = len;
+		uint32_t mix = 0, w = 0;
+		for (unsigned r = 0; r < 6u; r += 3u)
+			for (unsigned j = 0, a = RUN[c][r], hi = RUN[c][r + 1u + 1u]; j < RUN[c][r + 1u]; j++, a += 3u, hi ^= 1u) {
+				int x = y[a], m = x < 0 ? -x : x, b = hi ? -x : m - 32;
+				k--;
+				at[k] = (uint8_t)(a * 2u + !hi);
+				v[k] = (int8_t)(b > 32 ? 32 : b < -32 ? -32 : b);     // no more sure than an inner level: a click throws a symbol far
+			}
+		if (c && c < 7u)
+			for (unsigned j = len; j-- > 0u;) {
+				p = (p * 173u + 13849u) & 0xFFFFu;
+				if (p >> 15) {
+					mix |= 1u << j;
+					v[j] = (int8_t)-v[j];
+				}
+			}
+		if (c < 4u) {
+			w = golay_soft(v, s->tab);
+			for (unsigned j = 0; j < 23u; j++)
+				bad += (v[j] > 0) != (int)(w >> j & 1u);
+			if (!c) {
+				p = 16u * (w >> 11);
+				first = bad;
+			}
+		} else if (c < 7u)
+			w = hamming_soft(v);
+		else
+			for (unsigned j = 0; j < len; j++)
+				w |= (uint32_t)(v[j] > 0) << j;
+		w ^= mix;
+		for (unsigned j = 0; j < len; j++)
+			out[at[j] >> 3] |= (uint8_t)((w >> j & 1u) << (7u - (at[j] & 7u)));
+	}
+	// Noise alone gives 4 wrong of a word's 23. Then, and when the first word was misread (the others make no sense), the frame goes
+	// on as it came: mbelib counts the errors and puts the last frame in its place.
+	p = bad * 250u / 92u;
+	s->wrong = (uint8_t)(s->wrong ? (s->wrong * 7u + p + 4u) / 8u : p);
+	if (s->wrong > NOISE || bad - first > MISREAD)
+		memcpy(out, raw, 18);
+}
+
 static void ldu(void)
 {
 	static const uint16_t VOICE[9] = { 112, 256, 440, 624, 808, 992, 1176, 1360, 1536 };
@@ -255,32 +410,103 @@ static void ldu(void)
 	else
 		C4FM_Es(o);
 	for (unsigned v = 0; v < 9u; v++) {
-		for (unsigned i = 0; i < 18u; i++)
-			b[i] = (uint8_t)get(VOICE[v] + 8u * i, 8);
+		mend(s->y + VOICE[v] / 2u, b);
 		C4FM_Voice(b);
 	}
 }
 
-static void symbol(float v)
+// The equalizer. A transmitter or receiver that cuts the low end (a voice path's high pass: a handheld sending P25 as sound, say)
+// leaves each symbol short of what the ones before it should have left behind. That can be put back from the decisions already made
+// (decision feedback). The weights learn from every frame's sync, which is known, and from the decisions after it (LMS); on a clean
+// signal they stay as they start.
+static float sample_at(uint32_t k)       // the filtered signal at symbol time k (and the fraction), in levels
+{
+	float w = at(k), u = at(s->frac < 0 ? k - 1u : k + 1u);
+
+	return (w + (u - w) * (s->frac < 0 ? -s->frac : s->frac) - s->m) / s->a;
+}
+
+static float equalize(uint32_t k, float *x)
+{
+	float v = 0;
+
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++) {
+		x[i] = sample_at(k + i * SPS - EQF * SPS);
+		v += s->wf[i] * x[i];
+	}
+	for (unsigned i = 0; i < EQB; i++)
+		v += s->wb[i] * s->past[i];
+	return v;
+}
+
+static void learn(const float *x, float v, float want, float mu)
+{
+	float n = 1.0f, g;
+
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++)
+		n += x[i] * x[i];
+	for (unsigned i = 0; i < EQB; i++)
+		n += s->past[i] * s->past[i];
+	g = mu * (want - v) / n;               // mu: faster on the sync, whose symbols are sure
+	for (unsigned i = 0; i < 2u * EQF + 1u; i++)
+		s->wf[i] += g * x[i];
+	for (unsigned i = 0; i < EQB; i++)
+		s->wb[i] += g * s->past[i];
+	for (unsigned i = EQB - 1u; i; i--)
+		s->past[i] = s->past[i - 1u];
+	s->past[0] = want;
+}
+
+// after a frame's NID: keep what was learned if it was a frame, forget it if it was noise; three in a row: from the start
+static void keep(bool frame)
+{
+	if (frame) {
+		s->fails = 0;
+		memcpy(s->good, s->wf, sizeof s->wf);
+		memcpy(s->good + 2u * EQF + 1u, s->wb, sizeof s->wb);
+		return;
+	}
+	if (++s->fails >= 3u) {
+		memset(s->good, 0, sizeof s->good);
+		s->good[EQF] = 1;
+		s->fails = 0;
+	}
+	memcpy(s->wf, s->good, sizeof s->wf);
+	memcpy(s->wb, s->good + 2u * EQF + 1u, sizeof s->wb);
+}
+
+static void symbol(uint32_t k)
 {
 	unsigned d, sh = 6u - (s->nb & 7u);
-	float e;
+	float x[2u * EQF + 1u], v, e;
 
-	v = (v - s->m) / s->a;
+	v = equalize(k, x);
 	d = v >= 2.0f ? 1u : v >= 0 ? 0u : v >= -2.0f ? 2u : 3u;
 	e = v - LEVEL[d];
 	s->err += e < 0 ? -e : e;
+	learn(x, v, LEVEL[d], MU_DATA);
 	if (s->i++ % 36u == 35u)
 		return;                                      // a status symbol
+	e = v * 16.0f;
+	if (s->nb < 1680u)
+		s->y[s->nb >> 1] = (int8_t)(e > 112.0f ? 112 : e < -112.0f ? -112 : (int)e);
 	s->bits[s->nb >> 3] = (uint8_t)((s->bits[s->nb >> 3] & ~(3u << sh)) | d << sh);
 	s->nb += 2u;
 	if (s->nb == 112u) {
-		if (!nid()) {
+		if (nid()) {
+			gC4fm.nids++;
+			s->unread = 0;
+			keep(true);
+		} else {
 			gC4fm.nid_bad++;
-			s->on = false;
-			return;
+			keep(false);
+			if (!s->due || ++s->unread > UNREAD) {       // in a call the two kinds of voice frame take turns: one whose NID
+				s->on = false;                       // cannot be read is the other kind
+				s->fly = 0;
+				return;
+			}
+			gC4fm.duid = s->was ^ (P25_LDU1 ^ P25_LDU2);
 		}
-		gC4fm.nids++;
 		s->len = gC4fm.duid == P25_LDU1 || gC4fm.duid == P25_LDU2 ? 1680u : gC4fm.duid == P25_TSDU ? 112u + 3u * 196u : 112u;
 	} else if (s->nb > 112u && gC4fm.duid == P25_TSDU) {
 		unsigned k = (s->nb - 114u) / 2u % 98u;
@@ -299,9 +525,34 @@ static void symbol(float v)
 	if (s->nb >= s->len) {
 		gC4fm.eye = s->err / (float)(s->i - 24u);
 		s->on = false;
-		if (s->len == 1680u)
+		s->fly = 0;
+		if (s->len == 1680u) {
+			s->fly = s->sym_at + 25u * SPS;      // voice goes on without a gap: the next sync is due here
+			s->was = gC4fm.duid;
 			ldu();
+		}
 	}
+}
+
+static void start(uint32_t b_at)         // a frame, its sync ending at b_at
+{
+	float x[2u * EQF + 1u];
+
+	gC4fm.syncs++;
+	s->on = true;
+	gC4fm.dev = s->a;
+	gC4fm.off = s->m;
+	s->err = 0;
+	s->len = 9999;
+	s->nb = 48;                          // the sync's own bits are not looked at again
+	s->i = 24;
+	s->sym_at = b_at + SPS;
+	for (unsigned i = 0; i < EQB; i++)
+		s->past[i] = i < EQF ? (float)SYNC[EQF - 1u - i] : 0;
+	for (unsigned i = EQF; i < 24u - EQF; i++)          // learn from the sync: its symbols are known
+		learn(x, equalize(b_at - (23u - i) * SPS, x), (float)SYNC[i], MU_SYNC);
+	for (unsigned i = 0; i < EQB; i++)
+		s->past[i] = (float)SYNC[23u - i];
 }
 
 static void sample(int32_t in)
@@ -311,17 +562,16 @@ static void sample(int32_t in)
 	for (unsigned i = TAPS - 1u; i; i--)
 		s->raw[i] = s->raw[i - 1u];
 	s->raw[0] = (float)in;
-	f = s->raw[7] * FIR[0];
-	for (unsigned i = 1; i < 8u; i++)
-		f += (s->raw[7u - i] + s->raw[7u + i]) * FIR[i];
+	f = s->raw[TAPS / 2u] * FIR[0];
+	for (unsigned i = 1; i <= TAPS / 2u; i++)
+		f += (s->raw[TAPS / 2u - i] + s->raw[TAPS / 2u + i]) * FIR[i];
 	s->h[s->n & (HIST - 1u)] = f;
 	s->n++;
 	if (s->n < HIST)
 		return;
 	if (s->on) {
-		while (s->on && s->sym_at + 1u < s->n) {
-			float w = at(s->sym_at), u = at(s->frac < 0 ? s->sym_at - 1u : s->sym_at + 1u);
-			symbol(w + (u - w) * (s->frac < 0 ? -s->frac : s->frac));
+		while (s->on && s->sym_at + EQF * SPS + 1u < s->n) {
+			symbol(s->sym_at);
 			s->sym_at += SPS;
 		}
 		return;
@@ -329,7 +579,9 @@ static void sample(int32_t in)
 	r = sync_at(s->n - 1u, &a, &m);
 	if (s->best > 0 && s->n - 2u == s->b_at)
 		s->after = r;
-	if (r > 0.75f && r > s->best) {
+	// a lone sync may be a poor likeness (a cut low end bends it); one that comes before the next is due must be a good one,
+	// or a likeness inside the voice is taken for it and the real one is lost
+	if (r > (s->fly && s->n + 2u < s->fly ? S_EARLY : S_ALONE) && r > s->best) {
 		s->before = s->r1;
 		s->best = r;
 		s->b_at = s->n - 1u;
@@ -338,20 +590,19 @@ static void sample(int32_t in)
 	}
 	s->r1 = r;
 	if (s->best > 0 && s->n - 1u - s->b_at >= 3u) {     // past the peak: the frame
-		gC4fm.syncs++;
-		s->on = true;
 		f = s->before + s->after - 2.0f * s->best;      // the top of the parabola through the three
 		s->frac = f < 0 ? 0.5f * (s->before - s->after) / f : 0;
 		s->best = 0;
-		s->a = s->b_a;
-		s->m = s->b_m;
-		gC4fm.dev = s->a;
-		gC4fm.off = s->m;
-		s->err = 0;
-		s->len = 9999;
-		s->nb = 48;                                   // the sync's own bits are not looked at again
-		s->i = 24;
-		s->sym_at = s->b_at + SPS;
+		s->a = s->a != 0 && s->b_a * s->a > 0 ? s->a + K_SYNC * (s->b_a - s->a) : s->b_a;   // follows the syncs slowly: the weights belong to it
+		s->m = s->m != 0 ? s->m + K_SYNC * (s->b_m - s->m) : s->b_m;
+		s->due = s->fly && s->b_at + 2u >= s->fly && s->b_at <= s->fly + 2u;
+		s->fly = 0;
+		start(s->b_at);
+	} else if (s->fly && !s->best && s->n - 1u == s->fly + 3u) {   // none found where it was due: take it as there
+		uint32_t due = s->fly;
+		s->fly = 0;
+		s->due = sync_at(due, &a, &m) > S_DUE;          // noise is as like the sync as 0.04, seldom 0.2
+		start(due);
 	}
 }
 
@@ -359,10 +610,12 @@ void C4FM_Poll(void)
 {
 	if (!s)
 		return;
-	while (s->out != s->in) {
+	uint32_t to = s->in;                            // what is there now, not what comes meanwhile: a processor too slow for it
+	while (s->out != to) {                          // must still come back (it hung until the watchdog restarted the radio)
 		if (s->in - s->out > RING) {
 			gC4fm.lost += s->in - s->out - RING / 2u;
-			s->out = s->in - RING / 2u;
+			to = s->in;
+			s->out = to - RING / 2u;
 			s->on = false;
 		}
 		sample(s->ring[s->out++ & (RING - 1u)]);

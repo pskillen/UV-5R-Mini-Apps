@@ -444,4 +444,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("BLE SCAN", enter, key, tick, leave, false, false,
-                              "UP/DOWN PICK\nMENU DETAILS\n1 ACTIVE/PASSIVE\n0 CLEAR LIST\nEXIT BACK", 0);
+                              "UP/DN  PICK\nMENU  DETAILS\n1  ACTIVE OR PASSIVE\n0  CLEAR LIST\nEXIT  BACK", 0);

@@ -167,4 +167,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("MINES", enter, key, tick, leave, "2 4 6 8 MOVE\n5       OPEN\n0       FLAG\nMENU    OPEN, AGAIN\nEXIT    LEAVE");
+USER_APP("MINES", enter, key, tick, leave, "2 4 6 8  MOVE\nUP/DN  MOVE\n5  OPEN\n0 # *  FLAG\nMENU  OPEN/AGAIN\nEXIT  LEAVE");

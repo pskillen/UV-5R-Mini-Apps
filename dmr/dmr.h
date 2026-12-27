@@ -59,14 +59,15 @@ typedef struct {
 	DmrCap_t cap;
 	uint32_t msgs, msg_bad, blocks;   // text messages read; data whose checksum failed; data blocks
 	DmrSlot_t t[2];
+	uint8_t  errs;                    // how noisy the last voice was: percent of its protected bits wrong, plus 1; 0 none yet
 } Dmr_t;
 extern Dmr_t gDmr;
 
-#define DMR_ROOM 10240u
+#define DMR_ROOM 10560u
 void DMR_Reset(void *room);                       // DMR_ROOM bytes, aligned; 0: off
 void DMR_Push(const int16_t *x, uint32_t n);      // samples at 24 000 a second
 void DMR_Poll(void);
 const DmrMsg_t *DMR_Msg(unsigned back);           // a message, 0 the newest; 0: there is none
 
-void DMR_Voice(unsigned t, const uint8_t bits[9]);   // the app's: one AMBE+2 frame (72 bits as sent) of gDmr.t[t]
+void DMR_Voice(unsigned t, const uint8_t *bits);   // the app's: one AMBE+2 frame of gDmr.t[t], AVOICE_BITS bytes (avoice.h)
 #endif

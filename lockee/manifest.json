@@ -1,0 +1,13 @@
+{
+  "name": "LOCKEE",
+  "title": "Lockee",
+  "version": "1.3",
+  "author": "@michalsiman",
+  "category": "Tools",
+  "description": "A radio locked to a range of channels, for children, a company or an event: UP/DOWN steps through the channels, PTT transmits, the knob sets the volume. No VFO, no A/B, no dual watch, no menu. The owner's PIN (MENU) opens the settings: the first and the last channel, what shows below the channel's name (nothing, its number or two lines of your own text), a new PIN, ABOUT and the radio's menu. The bottom line shows your PTT-ID while transmitting and the other station's when heard. Set it as HOME APP so it opens at power-on.",
+  "system": "1.0.26",
+  "source": "lockee.c",
+  "picture": "lockee.png",
+  "news": "1.3: PTT-ID on the bottom line: yours while transmitting, the other station's for a few seconds after it is heard (on a system that gives apps the DTMF heard). 1.2: BELOW NAME in the settings: nothing, the channel number, or two lines of your own text (an event, a name, a phone number), typed in the radio. 1.1: ABOUT in the settings (behind the PIN): how it behaves, a forgotten PIN, its limits. 1.0: first version.",
+  "warning": "Guards against fingers only: EXIT held at power-on starts the normal screen. Keep the PIN."
+}

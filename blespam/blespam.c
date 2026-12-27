@@ -673,4 +673,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("BLE SPAM", enter, key, tick, leave, false, false,
-                              "1-8 THE KIND\n0 ALL AT RANDOM\nUP/DOWN INTERVAL\nMENU START/STOP\nBT OFF TILL EXIT\nEXIT BACK", 0);
+                              "1-8  THE KIND\n0 9  ALL AT RANDOM\nUP/DN  INTERVAL\nMENU  START/STOP\nBT OFF TILL EXIT\nEXIT  BACK", 0);

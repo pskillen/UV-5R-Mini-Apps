@@ -244,4 +244,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("SIGNAL METER", enter, key, tick, leave, false, true, "UP/DN   CH OR STEP\n0-9     FREQ OR CH\nVM      VFO / MR\n* F+DN  TICK SOUND\nF+UP    PEAK RESET\nPTT     TRANSMIT\nEXIT    LEAVE", 0);
+USER_APP_FULL("SIGNAL METER", enter, key, tick, leave, false, true, "UP/DN  CH OR STEP\n0-9  FREQ OR CH\nMENU  USE TYPED FREQ\nV/M  VFO/MR\n*  TICK SOUND\n#  PEAK RESET\nPTT  TRANSMIT\nEXIT  LEAVE", 0);

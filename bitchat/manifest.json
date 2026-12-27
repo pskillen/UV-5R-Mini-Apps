@@ -1,7 +1,7 @@
 {
   "name": "BITCHAT",
   "title": "Bitchat",
-  "version": "3.1",
+  "version": "3.3",
   "category": "Bluetooth",
   "description": "The Bitchat mesh over Bluetooth. Radios with this app and phones with Bitchat find each other, share a public chat and can have private ones, and the radio passes messages on.",
   "sources": [
@@ -14,5 +14,5 @@
   ],
   "picture": "bitchat.png",
   "needs": "CRYPT_Open",
-  "news": "The same app, written anew in C++ and several files"
+  "news": "Accented letters, on a system that draws them"
 }

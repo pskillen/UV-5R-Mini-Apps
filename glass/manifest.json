@@ -1,7 +1,7 @@
 {
   "name": "GLASS",
   "title": "Glass",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Listen",
   "description": "Hundreds of MHz on one screen, with the strongest signal of each part kept. After Looking Glass on the PortaPack. Receive only.",
   "source": "glass.c",

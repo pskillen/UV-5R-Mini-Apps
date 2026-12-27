@@ -1,0 +1,13 @@
+{
+  "name": "TNC BLE",
+  "title": "TNC BLE",
+  "version": "0.6",
+  "author": "@jpontius",
+  "category": "Bluetooth",
+  "description": "A KISS TNC: phone APRS apps (aprs.fi iOS) connect over Bluetooth LE, or a PC/Reticulum over the cable. Bell 202 1200/2200 send and receive, with the app's own receive decoder (2x sampling, FX.25 repair). A fork of RNS TNC 0.4 by @elpiters666. Keys: 4 link CABLE/BLE/APRS, * 1200/2200 or 2400, 0 reset counters.",
+  "source": "tnc_ble.c",
+  "picture": "tnc_ble.png",
+  "system": "1.0.26",
+  "news": "0.6: APRS receive works (9 of 10 test frames into aprs.fi); APRS link for phone apps; FX.25 repair.",
+  "warning": "Experimental. Tested on one NRFB radio. It transmits on the current channel when the phone app sends."
+}

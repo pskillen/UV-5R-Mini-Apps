@@ -1,7 +1,7 @@
 {
   "name": "SPECTRUM",
   "title": "Spectrum",
-  "version": "1.4",
+  "version": "1.5",
   "category": "Tools",
   "description": "The band around your frequency as bars, with the peak marked.",
   "system": "1.0.18",

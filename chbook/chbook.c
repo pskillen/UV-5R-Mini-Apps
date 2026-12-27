@@ -11,6 +11,7 @@
 #include "ui/screen_menu.h"
 
 static int     s_sel = -1, s_top = -1;   /* channel slots, 0-based */
+static int     s_shown = -1;             /* the s_top the rows on the screen were drawn from */
 static int     s_typed, s_typed_n;
 static char    s_rows[UI_MENU_ROWS][20];
 static char    s_value[12];
@@ -43,11 +44,18 @@ static void draw(bool full)
 		m.num[i] = 0;
 		m.hidden[i] = false;
 	}
+	m.note = 0;
+	m.warn = false;
 	m.title = "CHANNELS";
 	m.edit = false;
 	m.cursor = -1;
 	m.corner_warn = s_typed_n != 0;
 	m.top = 0;
+	/* UI_MenuDraw draws the rows again only when top or sel change, and here neither does (top is always 0 and sel is
+	 * the selection's row), so a page that moved is drawn whole: otherwise the rows stand still while the selection
+	 * goes on below them */
+	full = full || s_top != s_shown;
+	s_shown = s_top;
 	s_value[0] = 0;
 	if (s_sel < 0) {
 		m.count = 1;
@@ -180,4 +188,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("CHANNELS", enter, key, tick, leave, false, false, "UP/DN   MOVE\n0-9     GO TO CHANNEL\nMENU    USE CHANNEL\nEXIT    LEAVE", 0);
+USER_APP_FULL("CHANNELS", enter, key, tick, leave, false, false, "UP/DN  MOVE\n0-9  GO TO CHANNEL\nMENU  USE CHANNEL\nEXIT  LEAVE", 0);

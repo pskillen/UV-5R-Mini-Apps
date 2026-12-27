@@ -1,7 +1,7 @@
 {
   "name": "LEVEL",
   "title": "Level",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Tools",
   "description": "The signal's lowest, average and highest, and four readings kept to compare antennas or places. After Level on the PortaPack.",
   "source": "level.c",

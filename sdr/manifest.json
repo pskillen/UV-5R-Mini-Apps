@@ -1,0 +1,11 @@
+{
+  "name": "SDR",
+  "title": "SDR",
+  "version": "1.5",
+  "author": "@cvhviz",
+  "category": "Listen",
+  "needs": "SYS_FEATURE_THEME",
+  "description": "A panadapter in the main screen's look: the band as a spectrum over a waterfall, a cursor to listen in FM, NFM, AM or USB with the station's CTCSS or DCS tone read, the strongest signals listed, your memory channels marked, band presets and skips, and one frequency's level big for antennas and fox hunting. Receive only.",
+  "source": "sdr.c",
+  "picture": "sdr.png"
+}

@@ -1,12 +1,12 @@
 {
   "name": "CHANNELS",
   "title": "Channels",
-  "version": "1.1",
+  "version": "1.2",
   "category": "Tools",
   "description": "Your channel list with names. Scroll, pick, talk.",
   "system": "1.0.18",
   "id": 5,
   "source": "chbook.c",
   "picture": "chbook.png",
-  "news": "Now installed from the Apps page instead of built into the system (system 1.0.18 or newer)."
+  "news": "The list scrolls with the selection, with no stray line under the frequency."
 }

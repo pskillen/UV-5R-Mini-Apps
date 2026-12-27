@@ -1,7 +1,7 @@
 {
   "name": "BT BEACON",
   "title": "BT beacon",
-  "version": "1.2",
+  "version": "1.3",
   "category": "Bluetooth",
   "description": "Makes the radio a beacon: its name, an iBeacon or a web address.",
   "system": "1.0.18",

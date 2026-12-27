@@ -19,11 +19,11 @@ extern Nxdn_t gNxdn;
 extern bool   gNxdn96;                           // NXDN96: 4800 symbols a second (5 samples a symbol), the same frames
 extern bool   gNxdnInvert;                       // the receiver gives the deviation upside down
 
-#define NXDN_ROOM 6400u
+#define NXDN_ROOM 7560u
 void NXDN_Reset(void *room);                      // NXDN_ROOM bytes, aligned; 0: off
 void NXDN_Push(const int16_t *x, uint32_t n);     // samples at 24 000 a second
 void NXDN_Poll(void);
 
-void NXDN_Voice(const uint8_t bits[9]);
+void NXDN_Voice(const uint8_t *bits);         // the app's: a voice frame, AVOICE_BITS bytes (avoice.h)
 void NXDN_Cac(const uint8_t msg[19]);            // the app's: one good CAC message, 147 bits (type first)           // the app's: one AMBE+2 frame, 72 bits as sent (after the frame scrambler)
 #endif

@@ -1,0 +1,9 @@
+{
+  "name": "SIMPLE HOME",
+  "title": "Simple home screen",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "The channel name in large letters, with a short menu you choose. Can be the home screen (system 1.0.26).",
+  "system": "1.0.26",
+  "source": "simplehome.c"
+}

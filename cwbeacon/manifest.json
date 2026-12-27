@@ -1,7 +1,7 @@
 {
   "name": "CW BEACON",
   "title": "CW beacon",
-  "version": "1.2",
+  "version": "1.3",
   "category": "Digital",
   "description": "Sends a line of Morse on the selected side, once or every 1 to 30 minutes.",
   "source": "cwbeacon.c",

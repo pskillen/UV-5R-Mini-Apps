@@ -8,6 +8,8 @@
 
 typedef struct {
 	mbe_parms cur, prev, enh;
+	mbe_noise noise;
+	mbe_loud  loud;
 } Voice_t;
 _Static_assert(sizeof(Voice_t) <= VOICE_ROOM, "VOICE_ROOM too small");
 
@@ -23,13 +25,19 @@ static const uint8_t LEN[8] = { 23, 23, 23, 23, 15, 15, 15, 7 };
 void VOICE_Reset(void *room)
 {
 	s_v = room;
-	if (s_v)
+	mbe_useNoise(s_v ? &s_v->noise : 0);
+	if (s_v) {
 		mbe_initMbeParms(&s_v->cur, &s_v->prev, &s_v->enh);
+		s_v->loud.gain = 1;
+		s_v->loud.level = 0;
+		s_v->loud.n = 0;
+	}
 }
 
 int VOICE_Frame(const uint8_t bits[18], int16_t out[160])
 {
 	char fr[8][23], d[88], es[64];
+	float x[160];
 	int e1 = 0, e2 = 0;
 
 	if (!s_v)
@@ -46,6 +54,7 @@ int VOICE_Frame(const uint8_t bits[18], int16_t out[160])
 			}
 		}
 	}
-	mbe_processImbe7200x4400Frame(out, &e1, &e2, es, fr, d, &s_v->cur, &s_v->prev, &s_v->enh, 1);
+	mbe_processImbe7200x4400Framef(x, &e1, &e2, es, fr, d, &s_v->cur, &s_v->prev, &s_v->enh, 1);
+	mbe_loudness(&s_v->loud, x, out);
 	return e1;
 }

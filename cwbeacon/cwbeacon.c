@@ -195,4 +195,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("CW BEACON", enter, key, tick, leave,
-	"MENU    EDIT TEXT\n1       SEND NOW\n2       REPEAT ON/OFF\n* #     INTERVAL\nUP/DN   SPEED (WPM)\nANY KEY STOPS TX\nEXIT    LEAVE");
+	"MENU  EDIT TEXT\n1  SEND NOW\n2  REPEAT ON/OFF\n* #  INTERVAL\nUP/DN  SPEED WPM\nANY KEY STOPS TX\nEXIT  LEAVE");

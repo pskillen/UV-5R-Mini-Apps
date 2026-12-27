@@ -1,7 +1,7 @@
 {
   "name": "P25",
   "title": "P25",
-  "version": "1.4",
+  "version": "1.6",
   "category": "Listen",
   "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only. Or set MODULATION to P25 and the main screen plays P25 voice on its frequency.",
   "sources": [
@@ -23,7 +23,7 @@
     "systems.h"
   ],
   "needs": "APP_ModeSay",
-  "news": "Was RX-P25. UP and DOWN tune. Delete the old RX-P25 app",
+  "news": "Clearer voice at an even loudness; Voice without gaps, and still clear in a long call; following a call no longer stops every second; the squelch no longer cuts a call",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
   "picture": "p25.png"
 }

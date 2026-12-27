@@ -1,7 +1,7 @@
 {
   "name": "MINES",
   "title": "Mines",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Games",
   "description": "Find the ten mines in a field of 81 squares. A game, as many other firmwares have one.",
   "source": "mines.c",

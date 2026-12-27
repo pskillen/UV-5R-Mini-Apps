@@ -201,4 +201,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("SAT", enter, key, tick, leave, "UP/DN  SATELLITE\n* #    HIGHEST ANGLE\nMENU   IT RISES NOW\n1 3    5 S EARLIER,\n       LATER\nEXIT   STOP, LEAVE");
+USER_APP("SAT", enter, key, tick, leave, "UP/DN  SATELLITE\n* #  HIGHEST ANGLE\nMENU  IT RISES NOW\n1  5 S EARLIER\n3  5 S LATER\nEXIT  STOP/LEAVE");

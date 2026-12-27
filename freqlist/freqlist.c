@@ -50,6 +50,8 @@ static void draw(bool full)
 		m.num[i] = 0;
 		m.hidden[i] = false;
 	}
+	m.note = 0;
+	m.warn = false;
 	m.title = "FREQ LIST";
 	m.edit = m.corner_warn = false;
 	m.cursor = -1;
@@ -97,4 +99,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("FREQ LIST", enter, key, tick, leave, false, false,
-	"UP/DN   CHOOSE\nMENU    TUNE THE VFO\nEXIT    LEAVE", 0);
+	"UP/DN  CHOOSE\nMENU  TUNE THE VFO\nEXIT  LEAVE", 0);

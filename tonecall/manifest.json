@@ -1,7 +1,7 @@
 {
   "name": "TONECALL",
   "title": "Tonecall",
-  "version": "1.0",
+  "version": "1.1",
   "category": "Tools",
   "description": "Opens repeaters with a tone burst, 1000, 1450, 1750 or 2100 Hz. After the tone keys of RT-890 and UV-K5 firmwares.",
   "source": "tonecall.c",

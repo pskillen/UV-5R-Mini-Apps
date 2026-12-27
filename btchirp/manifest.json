@@ -1,7 +1,7 @@
 {
   "name": "BT CPS",
   "title": "Bluetooth CPS",
-  "version": "1.4",
+  "version": "1.5",
   "category": "Bluetooth",
   "description": "Program the radio without the cable, from the web page's CPS or from CHIRP.",
   "system": "1.0.18",

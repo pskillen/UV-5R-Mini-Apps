@@ -1,0 +1,29 @@
+<main>
+  <section class="card hero">
+    <div class="top"><span id="side" class="chip">VFO A</span><span id="state" class="chip">Waiting</span></div>
+    <div id="freq" class="freq">---.-----</div>
+    <div id="name" class="name">&nbsp;</div>
+    <div class="meter"><div id="bar"></div></div>
+    <div class="scale"><span style="left:1%">S3</span><span style="left:14%">S5</span><span style="left:28%">S7</span><span style="left:41%">S9</span><span style="left:63%">+20</span><span style="left:86%">+40</span></div>
+    <div class="reading"><b id="sunit">S0</b><span id="dbm">-- dBm</span></div>
+    <canvas id="graph" aria-label="Signal history"></canvas>
+  </section>
+
+  <section class="card">
+    <div class="tune">
+      <button id="down" class="big" aria-label="Down">&#8722;</button>
+      <button id="mode">VFO / channel</button>
+      <button id="up" class="big" aria-label="Up">+</button>
+    </div>
+    <form id="goto"><input id="mhz" inputmode="decimal" placeholder="Frequency in MHz" aria-label="Frequency in MHz"><button>Tune</button></form>
+    <label class="slider">Squelch <output id="sqv">-</output><input id="sq" type="range" min="0" max="9" step="1"></label>
+    <div class="seg" role="group" aria-label="Bandwidth"><button id="wide">Wide</button><button id="narrow">Narrow</button></div>
+    <p id="error" class="error" aria-live="polite"></p>
+  </section>
+
+  <section class="card channels">
+    <div class="head"><h2>Channels</h2><input id="find" type="search" placeholder="Search" aria-label="Search channels"></div>
+    <ul id="list"></ul>
+    <p id="empty" class="dim">Loading…</p>
+  </section>
+</main>

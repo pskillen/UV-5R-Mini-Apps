@@ -102,4 +102,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP("REFLEX", enter, key, tick, leave,
-	"PRESS A DIGIT, WAIT\nFOR GREEN, PRESS A\nDIGIT AGAIN\n*       CLEAR\nEXIT    LEAVE");
+	"PRESS A DIGIT\nWAIT FOR GREEN\nPRESS ONE AGAIN\nMENU  START A ROUND\n*  CLEAR\nEXIT  LEAVE");

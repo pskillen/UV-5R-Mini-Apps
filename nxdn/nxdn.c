@@ -17,7 +17,7 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.6"
 #define APP_MODES "NXDN48,NXDN96"                        // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "gAppModeIdx"                          // (and APP_ModeSay, who talks, from 1.0.12)
 #include "app/userapp.h"
@@ -38,7 +38,7 @@ void free(void *p);
 #define KEEPC   16u                                     // control messages kept for the PC
 
 static void    *s_rx;
-static uint8_t (*s_vf)[9];
+static uint8_t (*s_vf)[AVOICE_BITS];
 static uint8_t (*s_cm)[19];
 static uint32_t s_nc;
 static bool     s_stream;                                // voice frames to the PC as they come
@@ -48,24 +48,47 @@ static bool     s_on, s_run;
 
 // voice: frames queued as they come, made into sound one at a time between the decoder's turns, the sound handed to the
 // system's DAC queue as it empties
-#define VQ      24u
+#define VQ      48u                                      // almost a second
 #define PCMN    2048u                                    // samples kept, 256 ms
-static uint8_t  (*s_vq)[9];
+#define LEAD    1360u                                     // 170 ms made before the speaker starts
+static uint8_t  (*s_vq)[AVOICE_BITS];
 static int16_t  *s_pcm;
 static void     *s_vroom;
-static uint32_t s_vin, s_vout, s_pin, s_pout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
-static bool     s_play = true, s_sound;
+static volatile uint32_t s_pin, s_pout;                   // the sound made, and gone on to the DAC (feed(), in the interrupt)
+static volatile bool s_feed;
+static uint32_t s_vin, s_vout, s_nvoice, s_vus_max, s_vus_sum, s_vlost;
+static bool     s_play = true, s_sound, s_hold;
+static uint32_t s_got_ms;                                // when the last voice frame came
 
-void NXDN_Voice(const uint8_t bits[9])
+static uint32_t ms(void)                                 // the app's clock stands still while it holds the radio: this one runs
+{                                                        // (on past the raw count's own end, after three hours)
+	static uint32_t last, rest, total;
+	uint32_t now = SYSTEM_Raw(), per = SYSTEM_TicksPerSec() / 1000u;
+
+	if (!per)
+		return total;
+	rest += now - last;
+	last = now;
+	total += rest / per;
+	rest %= per;
+	return total;
+}
+
+void NXDN_Voice(const uint8_t *bits)
 {
-	if (!s_vf)
-		return;
-	for (unsigned i = 0; i < 9u; i++)
-		s_vf[s_nv % KEEP][i] = bits[i];
-	s_nv++;
-	if (s_play && s_vq) {
+	uint32_t now = ms();
+
+	if (s_vf) {                                          // (as a mode there is none: the voice must still go on to the queue)
+		for (unsigned i = 0; i < AVOICE_BITS; i++)
+			s_vf[s_nv % KEEP][i] = bits[i];
+		s_nv++;
+	}
+	if (now - s_got_ms > 1000u)                          // another call: it says itself whether it is encrypted
+		gNxdn.cipher = 0;
+	s_got_ms = now;
+	if (s_play && s_vq && !gNxdn.cipher) {
 		if (s_vin - s_vout < VQ) {
-			for (unsigned i = 0; i < 9u; i++)
+			for (unsigned i = 0; i < AVOICE_BITS; i++)
 				s_vq[s_vin % VQ][i] = bits[i];
 			s_vin++;
 		} else
@@ -73,9 +96,9 @@ void NXDN_Voice(const uint8_t bits[9])
 	}
 	if (s_stream) {
 		static const char H[] = "0123456789ABCDEF";
-		char b[24], *o = b;
+		char b[56], *o = b;
 		*o++ = '@'; *o++ = 'a'; *o++ = ' ';
-		for (unsigned i = 0; i < 9u; i++) {
+		for (unsigned i = 0; i < AVOICE_BITS; i++) {
 			*o++ = H[bits[i] >> 4];
 			*o++ = H[bits[i] & 15u];
 		}
@@ -102,6 +125,16 @@ static const char *num(const char *s, uint32_t *v)
 	return s;
 }
 
+// The wire hears the chip's audio output, which lies before the speaker's amplifier. So the amplifier stays off until there is a voice
+// (FMRX_PcmStart turns it on, FMRX_PcmStop off): no hiss between the calls. RADIO_ProbeListen turns both on, with 0 both off again.
+static void hear(uint32_t f)
+{
+	RADIO_ProbeListen(f);
+	uint16_t af = BK4819_ReadRegister(0x47);
+	RADIO_ProbeListen(0);
+	BK4819_WriteRegister(0x47, af);
+}
+
 static void listen(uint32_t f)
 {
 	if (!s_on) {
@@ -111,7 +144,7 @@ static void listen(uint32_t f)
 	}
 	s_on = true;
 	s_freq = f;
-	RADIO_ProbeListen(f);
+	hear(f);
 	BK4819_WriteRegister(0x2B, (uint16_t)(s_keep2b | 0x0700u));
 	BK4819_WriteRegister(0x43, gNxdn96 ? 0x3028 : 0x4048);   // narrow for NXDN48 (about 4 kHz), wide for NXDN96 (BK4819_SetFilterBandwidth)
 	BK4819_WriteRegister(0x48, 0xB3B0);                  // the chip's own sound down (its DAC gain 0): the raw signal hardly heard,
@@ -127,12 +160,12 @@ static void quiet(void)
 	s_on = false;
 }
 
-static uint32_t ms(void) { return (uint32_t)((uint64_t)SYSTEM_Raw() * 1000u / SYSTEM_TicksPerSec()); }
-
 // capture for the PC (k, d): the wire's samples, two added into one (12 000 a second), round and round until a signal comes
 static uint16_t *s_cap;
 static uint32_t s_ncap, s_cin, s_cend;
 static volatile bool s_capon;
+
+static void feed(void);
 
 static void tap(const int16_t *x, uint32_t n)            // in the wire's interrupt
 {
@@ -140,26 +173,15 @@ static void tap(const int16_t *x, uint32_t n)            // in the wire's interr
 	if (s_capon)
 		for (uint32_t i = 0; i + 1u < n; i += 2u)
 			s_cap[s_cin++ % s_ncap] = (uint16_t)(x[i] + x[i + 1u]);
+	if (s_feed)
+		feed();
 }
 
-static void sound(void)                                  // one voice frame into sound if there is room; the sound on to the DAC
+// The sound on to the system's DAC queue, in the wire's interrupt: that queue is 64 ms, and a turn of the main loop is longer in a
+// busy call (the speaker ran dry and frames were dropped: one NRF radio, 2026-12-26). play() says when.
+static void feed(void)
 {
-	if (s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u) {
-		int16_t out[160];
-		uint32_t t = SYSTEM_Raw(), us;
-
-		AVOICE_Frame(s_vq[s_vout++ % VQ], out);
-		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
-		s_vus_sum += us;
-		if (us > s_vus_max)
-			s_vus_max = us;
-		s_nvoice++;
-		if (!s_sound)
-			s_sound = FMRX_PcmStart();
-		for (unsigned i = 0; i < 160u; i++)
-			s_pcm[s_pin++ % PCMN] = out[i];
-	}
-	while (s_sound && s_pout != s_pin) {
+	while (s_pout != s_pin) {
 		uint32_t k = s_pin - s_pout, at = s_pout % PCMN, n;
 		if (k > PCMN - at)
 			k = PCMN - at;
@@ -170,12 +192,102 @@ static void sound(void)                                  // one voice frame into
 	}
 }
 
-static void sound_end(void)                              // the amplifier off once what was made has played
+// The sound on to the DAC, with a head start: frames come in bunches (four every 80 ms), so without some in hand
+// the speaker runs dry before each bunch and the voice is chopped. LEAD samples are made first, and again whenever it ran dry.
+static void play(void)
 {
-	if (s_sound && s_vout == s_vin && s_pout == s_pin && FMRX_PcmQueued() == 0u) {
-		FMRX_PcmStop();
+	uint32_t have = s_pin - s_pout;
+
+	if (!s_sound || (!have && FMRX_PcmQueued() == 0u))
+		s_hold = true, s_feed = false;
+	if (s_hold) {
+		if (!have || (have < LEAD && (s_vout != s_vin || ms() - s_got_ms < 200u)))
+			return;                                      // more of the call is still to come
+		if (!s_sound)
+			s_sound = FMRX_PcmStart();
+		if (!s_sound)
+			return;
+		s_hold = false;
+	}
+	s_feed = WIRE_On();
+	if (!s_feed)                                         // no interrupt to do it
+		feed();
+}
+
+// Voice frames into sound while there is room: up to three a turn, eight once more than six wait (in a busy call a turn takes
+// 60 ms and more; one a turn was too few once it took longer than a frame's 20 ms). The sound then on to the DAC.
+static void sound(void)
+{
+	for (unsigned done = 0; done < (s_vin - s_vout > 6u ? 8u : 3u) && s_vout != s_vin && s_vroom && s_pcm && PCMN - (s_pin - s_pout) >= 160u; done++) {
+		int16_t out[160];
+		uint32_t t = SYSTEM_Raw(), us;
+
+		AVOICE_Frame(s_vq[s_vout++ % VQ], out);
+		us = (uint32_t)(((uint64_t)(SYSTEM_Raw() - t) * 1000000u) / SYSTEM_TicksPerSec());
+		s_vus_sum += us;
+		if (us > s_vus_max)
+			s_vus_max = us;
+		s_nvoice++;
+		for (unsigned i = 0; i < 160u; i++)
+			s_pcm[(s_pin + i) % PCMN] = out[i];
+		s_pin += 160u;
+		NXDN_Poll();                                     // the signal read between: a frame takes 4 ms
+	}
+	play();
+}
+
+static void sound_end(void)                              // the call is over: the amplifier off once what was made has played
+{
+	if (s_sound && s_vout == s_vin && s_pout == s_pin && ms() - s_got_ms > 500u && FMRX_PcmQueued() == 0u) {
+		s_feed = false, FMRX_PcmStop();
 		s_sound = false;
 	}
+}
+
+static void sound_cut(void)                              // off now
+{
+	if (s_sound)
+		s_feed = false, FMRX_PcmStop();
+	s_sound = false;
+	s_vout = s_vin;
+	s_feed = false;
+	s_pout = s_pin;
+}
+
+// Listening and following decode without a break: the wire and the decoder run on between the app's turns.
+static bool     s_cont;
+
+static void cont_stop(void)
+{
+	if (s_cont)
+		WIRE_Stop();
+	s_cont = false;
+	sound_cut();
+}
+
+static bool cont_go(uint32_t f)                          // decoding on f from here on, the wire running on over a retune
+{
+	if (s_cont && s_freq == f)
+		return true;
+	listen(f);
+	NXDN_Reset(s_rx);
+	s_nv = s_nc = 0;
+	if (!s_cont) {
+		if (!WIRE_Start(tap)) {
+			s_miss = 0xFFFFFFFFu;
+			return false;
+		}
+		s_cont = true;
+	}
+	return true;
+}
+
+static void cont_turn(void)                              // what came since the last turn
+{
+	NXDN_Poll();
+	sound();
+	sound_end();
+	s_miss = gNxdn.lost;
 }
 
 static void decode_ms(uint32_t len)                      // the wire's samples through the decoder for len ms; the radio waits meanwhile
@@ -196,11 +308,12 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 	WIRE_Stop();
 	NXDN_Poll();
 	s_miss = WIRE_Filled() + gNxdn.lost;
-	while (s_vout != s_vin || (s_sound && s_pout != s_pin)) {   // what came still plays (a few hundred ms at most)
+	t0 = ms();
+	while ((s_vout != s_vin || s_pout != s_pin || FMRX_PcmQueued()) && ms() - t0 < 1500u) {   // what came still plays
 		sound();
 		SYSTEM_WatchdogClear();
 	}
-	sound_end();
+	sound_cut();
 }
 
 static int16_t dbm(void);
@@ -242,7 +355,7 @@ static void capture(uint32_t secs)
 	WIRE_Stop();
 	NXDN_Poll();
 	s_cend = s_cin;
-	sound_end();
+	sound_cut();
 }
 
 static void decode(uint32_t secs)
@@ -446,52 +559,86 @@ static uint32_t learn(uint16_t ch)                       // a grant to a channel
 	return best;
 }
 
-static void follow(uint16_t src, uint16_t dst, uint16_t ch, bool say)   // on the traffic channel until it goes quiet (60 s at most)
-{
-	Call_t c = { src, dst, ch, 0, 0 };
-	uint32_t f = map_get(ch);
+// Every turn of the app, decoding without a break. (Until 1.5 it decoded a second, stopped, and began again: at each second a part of the
+// call was lost, and the call's start before the second on the control channel was over.)
+#define CALL_WAIT 1500u                                  // ms on a traffic channel without a good frame before going back,
+#define CALL_OVER 1000u                                  // and after its last one
+static Call_t   s_c;                                     // the call it is on
+static bool     s_oncall;
+static uint32_t s_cf, s_call_t, s_heard, s_good, s_last_end, s_seen;   // s_cf: its frequency; s_seen: the grants already looked at
+static uint16_t s_last_dst;
 
-	if (!f)
-		f = learn(ch);
-	if (!f) {
+static void follow_start(void)
+{
+	cont_stop();
+	s_oncall = false;
+	s_last_dst = 0;
+}
+
+static void follow_turn(bool say)
+{
+	uint32_t now;
+
+	if (s_cont && s_freq != (s_oncall ? s_cf : s_cc))
+		s_seen = 0;                                      // the counts begin again there
+	if (!s_cont)
+		s_seen = 0;
+	if (!cont_go(s_oncall ? s_cf : s_cc))
+		return;
+	cont_turn();
+	now = ms();
+	s_now = s_freq;
+	if (!s_oncall) {                                     // the control channel: a grant is followed at once
+		if (gNxdn.grants == s_seen)
+			return;
+		s_seen = gNxdn.grants;
+		if (gNxdn.g_type != 0x04u && gNxdn.g_type != 0x05u)
+			return;
+		if (gNxdn.g_dst == s_last_dst && now - s_last_end < 2000u)   // just left it: give the next one a chance
+			return;
+		s_c = (Call_t){ gNxdn.g_src, gNxdn.g_dst, gNxdn.g_ch, 0, 0 };
+		s_cf = map_get(s_c.ch);
+		if (!s_cf) {                                     // learning it listens here and there: that takes the wire itself
+			cont_stop();
+			s_cf = learn(s_c.ch);
+		}
+		if (!s_cf) {
+			if (say)
+				say_call("@g unknown", &s_c, 0);
+			s_last_dst = s_c.dst;
+			s_last_end = ms();
+			return;
+		}
 		if (say)
-			say_call("@g unknown", &c, 0);
+			say_call("@g grant", &s_c, s_cf);
+		s_good = 0;
+		s_call_t = s_heard = ms();
+		s_oncall = true;
 		return;
 	}
-	if (say)
-		say_call("@g grant", &c, f);
-	listen(f);
-	s_now = f;
-	for (unsigned k = 0; k < 60u; k++) {                // a second at a time
-		decode_ms(1000);
-		if (gNxdn.rtch == 0)
-			break;
-		if (gNxdn.calls) {
-			c.src = gNxdn.src;
-			c.dst = gNxdn.dst;
-			c.cipher = gNxdn.cipher;
-		}
-		c.secs = (uint8_t)(k + 1u);
+	if (gNxdn.sacch_ok != s_good) {                      // its checksum is right: noise does not look like that
+		s_good = gNxdn.sacch_ok;
+		s_heard = now;
 	}
+	if (gNxdn.calls) {
+		s_c.src = gNxdn.src;
+		s_c.dst = gNxdn.dst;
+		s_c.cipher = gNxdn.cipher;
+	}
+	uint32_t secs = (s_heard - s_call_t + 999u) / 1000u;
+	s_c.secs = (uint8_t)(secs > 255u ? 255u : secs);
+	if (now - s_heard < (s_good ? CALL_OVER : CALL_WAIT))
+		return;
 	for (unsigned i = NLOG - 1u; i; i--)
 		s_log[i] = s_log[i - 1u];
-	s_log[0] = c;
+	s_log[0] = s_c;
 	if (s_nlog < NLOG)
 		s_nlog++;
 	if (say)
-		say_call("@g end", &c, f);
-	listen(s_cc);
-	s_now = s_cc;
-}
-
-static void trunk_step(bool say)                         // a second on the control channel; a grant is followed at once
-{
-	listen(s_cc);
-	s_now = s_cc;
-	s_dbm = dbm();
-	decode_ms(1000);
-	if (gNxdn.grants && (gNxdn.g_type == 0x04u || gNxdn.g_type == 0x05u))
-		follow(gNxdn.g_src, gNxdn.g_dst, gNxdn.g_ch, say);
+		say_call("@g end", &s_c, s_cf);
+	s_last_dst = s_c.dst;
+	s_last_end = now;
+	s_oncall = false;
 }
 
 static uint32_t sweep(uint32_t lo, uint32_t hi, uint32_t most, bool say)   // RSSI from lo; returns where it stopped
@@ -644,9 +791,13 @@ static bool command(const char *s0)
 		if (v < 40000000u || v > 48000000u || secs < 1u || secs > 600u)
 			return false;
 		s_cc = v;
-		t0 = gAppsUptimeMs;
-		for (uint32_t k = 0; k < secs && gAppsUptimeMs - t0 < secs * 1000u; k++)
-			trunk_step(true);
+		t0 = ms();
+		follow_start();
+		while (ms() - t0 < secs * 1000u) {
+			follow_turn(true);
+			SYSTEM_WatchdogClear();
+		}
+		cont_stop();
 		quiet();
 		MON_Line("@t done");
 		return true;
@@ -718,7 +869,7 @@ static bool command(const char *s0)
 			return false;
 		o = PutInt(Put(b, "@v "), (int)v);
 		*o++ = ' ';
-		for (unsigned i = 0; i < 9u; i++) {
+		for (unsigned i = 0; i < AVOICE_BITS; i++) {
 			*o++ = H[s_vf[(s_nv > KEEP ? s_nv - KEEP + v : v) % KEEP][i] >> 4];
 			*o++ = H[s_vf[(s_nv > KEEP ? s_nv - KEEP + v : v) % KEEP][i] & 15u];
 		}
@@ -767,14 +918,26 @@ static void vm_regs(void)                                // the receive filters 
 		BK4819_WriteRegister(0x48, (uint16_t)(r & ~0xFu));
 }
 
+// The wire hears what the chip's audio output gives, and the squelch mutes that: a digital signal sounds like noise to it, so it closed
+// in the middle of a call, and the tail cut did on every fade. The output stays open (REG_47 bits 8-11: 1, FM); the speaker's
+// amplifier is still the squelch's and the voice's.
+static void vm_open(void)
+{
+	uint16_t r = BK4819_ReadRegister(0x47);
+
+	if ((r & 0x0F00u) != 0x0100u)
+		BK4819_WriteRegister(0x47, (uint16_t)((r & ~0x0F00u) | 0x0100u));
+}
+
 static void vm_free(void)
 {
 	WIRE_Stop();
 	NXDN_Reset(0);
 	if (s_sound)
-		FMRX_PcmStop();
+		s_feed = false, FMRX_PcmStop();
 	s_sound = false;
 	AVOICE_Reset(0);
+	s_feed = false;
 	free(s_pcm);
 	free(s_vq);
 	free(s_vroom);
@@ -802,6 +965,7 @@ static void vm_tick(bool run)
 		vm_end();
 		return;
 	}
+	vm_open();
 	NXDN_Poll();
 	sound();
 	vm_who();
@@ -809,8 +973,7 @@ static void vm_tick(bool run)
 	if (now - s_vm_ms >= 250u) {
 		s_vm_ms = now;
 		vm_regs();
-		if (s_vout == s_vin && s_pout == s_pin)
-			sound_end();
+		sound_end();
 	}
 	if (now - s_vm_flip >= 2000u) {                      // no frame sync in 2 s: the levels the other way up
 		s_vm_flip = now;
@@ -827,8 +990,9 @@ static void vm_start(void)
 	gNxdn96 = gAppModeIdx == 1u;                         // NXDN96, the second of APP_MODES
 	s_rx = malloc(NXDN_ROOM);
 	s_vroom = malloc(AVOICE_ROOM);
-	s_vq = malloc(VQ * 9u);
+	s_vq = malloc(VQ * AVOICE_BITS);
 	s_pcm = malloc(PCMN * 2u);
+	s_feed = false;
 	s_vin = s_vout = s_pin = s_pout = 0;
 	s_sound = false;
 	s_play = true;
@@ -839,6 +1003,7 @@ static void vm_start(void)
 	NXDN_Reset(s_rx);
 	AVOICE_Reset(s_vroom);
 	vm_regs();
+	vm_open();
 	if (!WIRE_Start(tap)) {
 		vm_free();
 		RADIO_Apply();
@@ -858,12 +1023,13 @@ static void enter(void)
 	APP_HoldSaves(true);
 	APP_OwnSide();
 	s_rx = malloc(NXDN_ROOM);
-	s_vf = malloc(KEEP * 9u);
+	s_vf = malloc(KEEP * AVOICE_BITS);
 	s_cm = malloc(KEEPC * 19u);
 	s_vroom = malloc(AVOICE_ROOM);
-	s_vq = malloc(VQ * 9u);
+	s_vq = malloc(VQ * AVOICE_BITS);
 	s_pcm = malloc(PCMN * 2u);
 	AVOICE_Reset(s_vroom);
+	s_feed = false;
 	s_vin = s_vout = s_pin = s_pout = 0;
 	s_nvoice = s_vus_max = s_vus_sum = s_vlost = 0;
 	s_sound = false;
@@ -888,9 +1054,10 @@ static void leave(void)
 	quiet();
 	NXDN_Reset(0);
 	if (s_sound)
-		FMRX_PcmStop();
+		s_feed = false, FMRX_PcmStop();
 	s_sound = false;
 	AVOICE_Reset(0);
+	s_feed = false;
 	free(s_pcm);
 	free(s_vq);
 	free(s_vroom);
@@ -910,22 +1077,15 @@ static void leave(void)
 
 static void live(bool on)                               // MENU: listening on the side's frequency, decoded between the screen's turns
 {
-	if (s_run) {
-		WIRE_Stop();
+	cont_stop();
+	if (s_run)
 		quiet();
-		sound_end();
-		s_run = false;
-	}
+	s_run = false;
 	if (!on || !s_rx || !s_vf)
 		return;
-	listen(gVfo.freq);
-	NXDN_Reset(s_rx);
-	s_nv = s_nc = 0;
-	s_miss = 0;
 	s_secs = 1;
-	if (WIRE_Start(tap))
-		s_run = true;
-	else
+	s_run = cont_go(gVfo.freq);
+	if (!s_run)
 		quiet();
 }
 
@@ -939,6 +1099,7 @@ static AppsResult_t key(KEY_Code_t k)
 		if (!s_mode)
 			return APPS_EXIT;
 		s_mode = 0;                                      // stop the scan
+		cont_stop();
 		quiet();
 		return APPS_STAY;
 	}
@@ -956,6 +1117,7 @@ static AppsResult_t key(KEY_Code_t k)
 		live(false);
 		s_cc = s_hit[b].f;
 		gNxdnInvert = s_hit[b].inv;
+		follow_start();
 		s_mode = 3;
 		return APPS_STAY;
 	}
@@ -969,8 +1131,11 @@ static AppsResult_t key(KEY_Code_t k)
 		live(!s_run);
 	else if (k == KEY_STAR)
 		gNxdnInvert = !gNxdnInvert;
-	else if (k == KEY_9 && !s_mode)
+	else if (k == KEY_9 && !s_mode) {
 		gNxdn96 = !gNxdn96;
+		if (s_run)                                       // the filter and the decoder for the other speed
+			live(true);
+	}
 	return APPS_STAY;
 }
 
@@ -985,16 +1150,12 @@ static AppsResult_t tick(bool full)
 		Clear(gNxdn96 ? "NXDN96" : "NXDN48", "RX ONLY");
 		s_row = 0;
 	}
-	if (s_run) {                                         // listening: what came since the last tick, the voice made
-		NXDN_Poll();
-		sound();
-		sound_end();
-		s_miss = gNxdn.lost;
-	}
-	if (s_mode && s_row >= 10u) {                        // one step of the scan a tick, then the screen
-		if (s_mode == 3u) {
-			trunk_step(false);
-		} else if (s_mode == 1u) {
+	if (s_run)                                           // listening: what came since the last tick, the voice made
+		cont_turn();
+	else if (s_mode == 3u && s_rx && s_vf)
+		follow_turn(false);
+	if (s_mode && s_mode != 3u && s_row >= 10u) {                        // one step of the scan a tick, then the screen
+		if (s_mode == 1u) {
 			int n = (int)s_at - 1;                       // s_at: the channel last scanned, plus 1
 			uint32_t f = chan_after(&n);
 			if (f)
@@ -1013,6 +1174,8 @@ static AppsResult_t tick(bool full)
 			return APPS_STAY;
 		s_next = gAppsUptimeMs + 500u;
 		s_row = 0;
+		if (s_mode == 3u)
+			s_dbm = dbm();
 	}
 	b[0] = 0;
 	if (s_mode) {
@@ -1058,4 +1221,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN / STOP\nUP DN TUNE\n1     SCAN CHANNELS\n2     SWEEP 450-470\n3     FOLLOW CALLS\n*     FLIP LEVELS\nEXIT  STOP / LEAVE");
+USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SWEEP 450-470\n3  FOLLOW CALLS\n9  96/48\n*  FLIP LEVELS\nEXIT  STOP/LEAVE");

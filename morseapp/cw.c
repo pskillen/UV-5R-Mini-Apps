@@ -2,6 +2,8 @@
  * at the selected channel's transmit frequency and power. */
 #include "app/userapp.h"
 #include "app/rf.h"
+#include "driver/bk4819.h"
+#include "driver/bk4819-regs.h"
 #include "driver/st7735s.h"
 #include "ui/helper.h"
 #include "ui/screen_main.h"
@@ -9,13 +11,19 @@
 #include "cw.h"
 #include "cw_waterfall.h"
 #include "keyer.h"
+#include "decoder.h"
 
 #define CONTACT_MS  5u                  /* a contact is this long against the 2 ms tick */
 #define ARM_MS      250u
-#define PREP_LEAD_MS 12u
+/* Four PA-off cycles took up to 17.53 ms on the test NRFB. Allow a 2 ms
+ * service tick plus margin. The PA is still keyed only at the gap deadline. */
+#define PREP_LEAD_MS 22u
+#define PREP_MAX_MS  24u
 #define SERVICE_MS  16u
 #define TONE_HZ     700u
 #define TUNE_STEP   10u                  /* 100 Hz in VFO mode */
+#define EQ_ORIGINAL 0xD42Du              /* CW4-PTT's receive treble coefficient */
+#define EQ_REFERENCE 0xF50Bu             /* BK4819 v3's documented receive coefficient */
 
 enum { CW_QSK, CW_LOCAL, CW_LISTEN };
 
@@ -23,10 +31,11 @@ typedef struct {
 	const InputFeature_t *in;
 	const RfFeature_t    *rf;
 	Keyer_t   keyer;
-	uint8_t   h;                        /* the RF request, 0 when there is none */
-	uint32_t  last, changed[2], release, resume_at;
-	uint8_t   raw, stable, mode;
+	uint32_t  last, changed[2], release, resume_at, dial;
+	uint8_t   h, raw, stable, mode, edge_late;  /* h is zero outside a grant */
 	bool      active, tx, keyed, ready, armed, reverse, redraw, full, fault, resync, waterfall;
+	bool      eq_reference, controls;
+	uint8_t   threshold_db;
 	const char *why;
 } Cw_t;
 static Cw_t C __attribute__((section(".ram2.morseapp.cw")));
@@ -39,9 +48,37 @@ static uint8_t contacts(void)
 
 static uint8_t swapped(uint8_t m) { return (uint8_t)(((m & 1u) << 1) | ((m & 2u) >> 1)); }
 
+static void eq_restore(void)
+{
+	if (C.eq_reference) {
+		BK4819_WriteRegister(BK4819_REG_75, EQ_ORIGINAL);
+		C.eq_reference = false;
+	}
+}
+
+static void eq_toggle(void)
+{
+	if (C.eq_reference) {
+		eq_restore();
+		C.why = "EQ ORIGINAL";
+	} else {
+		C.why = "EQ UNAVAILABLE";
+		if (RADIO_State() == RADIO_RX_OPEN && BK4819_ReadRegister(BK4819_REG_75) == EQ_ORIGINAL) {
+			BK4819_WriteRegister(BK4819_REG_75, EQ_REFERENCE);
+			C.eq_reference = BK4819_ReadRegister(BK4819_REG_75) == EQ_REFERENCE;
+			if (C.eq_reference)
+				C.why = "EQ REFERENCE";
+			else
+				BK4819_WriteRegister(BK4819_REG_75, EQ_ORIGINAL);
+		}
+	}
+	C.redraw = true;
+}
+
 /* Give back the transmit grant. QSK and RX ONLY keep the CW receiver while idle. */
 static bool rf_stop(void)
 {
+	eq_restore();
 	if (C.h) {
 		if (C.keyed)
 			(void)C.rf->key(C.h, false);
@@ -50,12 +87,11 @@ static bool rf_stop(void)
 		C.h = 0;
 	}
 	C.tx = C.keyed = C.ready = false;
+	C.edge_late = 0;
 	KEYER_Reset(&C.keyer);              /* also after a refused request: no element is left pending */
 	return C.rf->overlay(C.mode == CW_LOCAL || C.waterfall ? RF_OVERLAY_OFF : RF_OVERLAY_USB);
 }
 
-/* Unqualified cable bytes are not the app's fault: the p3 build's blocked() re-armed by itself after such a
- * stop, and a confirmed session stayed a fault. */
 static bool same(const char *a, const char *b)
 {
 	while (*a && *a == *b) {
@@ -65,22 +101,40 @@ static bool same(const char *a, const char *b)
 	return *a == *b;
 }
 
-static bool link_wait(const char *why) { return why && same(why, "SERIAL WAIT"); }
+/* After release, a new press requests a new grant and repeats the core's TX checks. */
+static bool may_rearm(const char *why)
+{
+	return why && (same(why, "SERIAL WAIT") || same(why, "CHANNEL BUSY") || same(why, "CW PLL UNLOCKED"));
+}
 
 static bool stop(const char *why)
 {
 	bool receive = rf_stop();
+	if (!C.waterfall) {
+		COPY_Pause();
+		COPY_TxAbort();
+	}
 	C.armed = C.resync = false;
-	C.fault = !receive || !link_wait(why);
-	C.last = C.release = gAppsUptimeMs;
+	C.fault = !receive || !may_rearm(why);
+	C.last = C.release = SYSTEM_Ms();
 	C.why = why ? why : "CW STOPPED";
 	C.redraw = true;
 	return receive;
 }
 
+/* The system owns the entire bounded retry sequence. Never issue another
+ * request for a failed mark or use its sidetone as an indication of lock. */
+static bool prepare_mark(void)
+{
+	if (C.rf->prepare(C.h))
+		return true;
+	stop(C.rf->why());
+	return false;
+}
+
 static bool rearm(void)
 {
-	if (!stop(C.mode == CW_LISTEN ? "RX ONLY" : "RELEASE BOTH TO ARM")) {
+	if (!stop(C.mode == CW_LISTEN ? "TX OFF" : "RELEASE BOTH TO ARM")) {
 		C.why = C.rf->why();
 		return false;
 	}
@@ -90,6 +144,8 @@ static bool rearm(void)
 
 static void recover_timing(void)
 {
+	COPY_TxAbort();
+	COPY_Pause();
 	C.rf->cancel();
 	if (C.keyed) {
 		if (!C.rf->key(C.h, false)) {
@@ -102,7 +158,7 @@ static void recover_timing(void)
 	}
 	C.tx = C.keyed = C.ready = false;
 	KEYER_Reset(&C.keyer);
-	C.last = gAppsUptimeMs;
+	C.last = SYSTEM_Ms();
 	C.resume_at = C.last + C.keyer.dot_ms;
 	C.resync = true;
 	C.redraw = true;
@@ -159,10 +215,12 @@ bool CW_Open(const InputFeature_t *in, const RfFeature_t *rf)
 		return false;
 	APP_OwnSide();
 	C = (Cw_t){0};
+	C.threshold_db = 0; /* adaptive RX */
+	COPY_Clear();
 	C.in = in;
 	C.rf = rf;
 	KEYER_Init(&C.keyer, KEYER_DEFAULT_WPM, KEYER_MODE_A);
-	C.last = C.release = gAppsUptimeMs;
+	C.last = C.release = SYSTEM_Ms();
 	C.raw = contacts();
 	C.changed[0] = C.changed[1] = C.last;
 	C.active = C.redraw = C.full = true;
@@ -199,6 +257,7 @@ static void tune_step(bool up)
 		if (!APP_TuneFreq(f))
 			return;
 	}
+	COPY_Clear();
 	(void)rearm();
 }
 
@@ -211,6 +270,7 @@ bool CW_Key(KEY_Code_t k)
 		if (result == APPS_TUNE || result == APPS_EXIT) {
 			CW_WaterfallClose();
 			C.waterfall = false;
+			COPY_Clear();
 			if (result == APPS_TUNE)
 				(void)APP_TuneFreq(gAppsTune);
 			C.full = true;
@@ -222,7 +282,31 @@ bool CW_Key(KEY_Code_t k)
 		CW_Close();
 		return true;
 	}
+	if (k == KEY_5 || k == KEY_0 || (k == KEY_ACT_MENU && C.mode == CW_LISTEN)) {
+		/* Decoder controls never cancel a mark, request RF or acknowledge faults. */
+		if (C.h || KEYER_Busy(&C.keyer) || (C.mode != CW_LISTEN && contacts()))
+			return true;
+		if (k == KEY_5) {
+			C.controls = !C.controls;
+		} else if (k == KEY_0) {
+			C.controls = false;
+			COPY_Clear();
+		} else {
+			C.threshold_db = !C.threshold_db ? 3 : C.threshold_db == 3 ? 6 : C.threshold_db == 6 ? 10 : 0;
+			COPY_Pause();
+		}
+		C.redraw = true;
+		return true;
+	}
+	if (k == KEY_9 && C.mode == CW_LISTEN) {
+		eq_toggle();
+		return true;
+	}
 	if (k == KEY_1 || k == KEY_2 || k == KEY_3) {
+		/* Preserve completed receive text on a change between QSK and RX ONLY. */
+		if (C.mode == CW_LOCAL || k == KEY_2)
+			COPY_Clear();
+		C.controls = false;
 		C.mode = k == KEY_1 ? CW_QSK : k == KEY_2 ? CW_LOCAL : CW_LISTEN;
 		C.full = true;
 		(void)rearm();
@@ -231,6 +315,7 @@ bool CW_Key(KEY_Code_t k)
 	if (k == KEY_ACT_UP || k == KEY_ACT_DOWN || k == KEY_STAR) {
 		if (C.h || KEYER_Busy(&C.keyer) || contacts())
 			return true;
+		C.controls = false;
 		if (k == KEY_STAR) {
 			C.waterfall = true;
 			if (rearm())
@@ -244,30 +329,45 @@ bool CW_Key(KEY_Code_t k)
 	}
 	if (k != KEY_4 && k != KEY_6 && k != KEY_7 && k != KEY_8)
 		return false;
-	if (!rearm())
+	/* Editing an idle keyer must neither drop a pending mark nor
+	 * acknowledge a fault. Only entry, retune and mode keys rearm. */
+	if (C.h || C.fault || C.resync || KEYER_Busy(&C.keyer) || C.raw || C.stable || contacts())
 		return true;
-	switch (k) {
-	case KEY_7:
-		(void)KEYER_SetConfig(&C.keyer, C.keyer.wpm,
-		                      C.keyer.mode == KEYER_MODE_A ? KEYER_MODE_B : KEYER_MODE_A);
-		break;
-	case KEY_8: C.reverse = !C.reverse; break;
-	case KEY_6:
-		if (C.keyer.wpm < KEYER_MAX_WPM)
-			(void)KEYER_SetConfig(&C.keyer, (uint8_t)(C.keyer.wpm + 1u), (KeyerMode_t)C.keyer.mode);
-		break;
-	case KEY_4:
-		if (C.keyer.wpm > KEYER_MIN_WPM)
-			(void)KEYER_SetConfig(&C.keyer, (uint8_t)(C.keyer.wpm - 1u), (KeyerMode_t)C.keyer.mode);
-		break;
-	default: break;
+	C.redraw = true;
+	if (C.mode == CW_LOCAL)
+		COPY_Pause();
+	if (k == KEY_8) {
+		C.reverse = !C.reverse;
+	} else {
+		/* KEYER_SetConfig checks the speed bounds. */
+		uint8_t speed = C.keyer.wpm;
+		if (k != KEY_7)
+			speed = (uint8_t)(speed + (k == KEY_6 ? 1 : -1));
+		(void)KEYER_SetConfig(&C.keyer, speed, (KeyerMode_t)(C.keyer.mode ^ (k == KEY_7)));
 	}
 	return true;
 }
 
+/* Only use receive samples between sending runs, never in the short
+ * listening gaps. RADIO_Tick does not refresh RSSI during a CW grant. */
+static void decode(uint32_t now)
+{
+	bool local = C.mode == CW_LOCAL;
+	if (C.fault || C.resync || C.h ||
+	    (!local && (RADIO_State() != RADIO_RX_OPEN ||
+	     (C.mode == CW_QSK && (!C.armed || C.raw || C.stable || KEYER_Busy(&C.keyer)))))) {
+		COPY_Pause();
+		return;
+	}
+	COPY_Tick(now, local ? C.keyer.dot_ms : 0, local && KEYER_Tone(&C.keyer), C.threshold_db);
+	if (!C.controls && !C.redraw && !KEYER_Busy(&C.keyer) && (C.mode == CW_LISTEN || !C.raw))
+		COPY_Draw(false, C.mode == CW_LISTEN, local, C.threshold_db, C.keyer.wpm,
+		          C.keyer.mode == KEYER_MODE_B, C.reverse, false);
+}
+
 void CW_Tick(bool full)
 {
-	uint32_t now, dt;
+	uint32_t now, dt, late;
 	uint16_t remaining;
 	uint8_t mask;
 	bool qsk, pending;
@@ -281,7 +381,7 @@ void CW_Tick(bool full)
 	}
 	if (full)
 		C.redraw = C.full = true;
-	now = gAppsUptimeMs;
+	now = SYSTEM_Ms();
 	dt = now - C.last;
 	if (!dt) {
 		if (C.redraw && !KEYER_Busy(&C.keyer))
@@ -291,11 +391,22 @@ void CW_Tick(bool full)
 	C.last = now;
 	sample(now);
 	if (C.mode == CW_LISTEN) {
+		decode(now);
 		if (C.redraw)
 			CW_Draw();
 		return;
 	}
 
+	if (C.h) {
+		/* The core can revoke the grant between marks. Read the reason before prepare or key replaces it. */
+		const char *why = C.rf->why();
+		/* RF revision 2 returns "OK" on success. A new refusal must
+		 * stop us too, even if this app predates its description. */
+		if (!why || !same(why, "OK")) {
+			stop(why);
+			return;
+		}
+	}
 	if (C.keyed && RADIO_State() != RADIO_TX) {   /* the core ended it: TOT, the ceiling, the link */
 		stop("TX ENDED");
 		return;
@@ -319,6 +430,8 @@ void CW_Tick(bool full)
 		C.stable &= C.raw;
 		dt = 0;
 	}
+	if (!C.h && C.mode == CW_QSK)
+		COPY_TxGap(now);
 	remaining = KEYER_RemainingMs(&C.keyer);
 	pending = (C.stable | C.keyer.memory | C.keyer.paddles) != 0;
 	/* Recover only after an edge was missed. A slow service tick inside a mark can still meet its deadline. */
@@ -332,37 +445,46 @@ void CW_Tick(bool full)
 	qsk = C.mode == CW_QSK;
 	if (qsk && !C.h && KEYER_Busy(&C.keyer)) {
 		const char *why = 0;
+		COPY_Pause();
 		if (!rf_open(&why)) {
-			stop(why ? why : "CW RADIO UNAVAILABLE");
+			stop(why);
 			return;
 		}
 	}
-	if (qsk && C.h && !C.tx && KEYER_Busy(&C.keyer)) {   /* the first mark of a run */
-		if (!C.rf->prepare(C.h)) {
-			stop(C.rf->why());
+	/* gAppsUptimeMs advances only on the next loop. Read the hardware clock
+	 * across blocking RF calls so each wait is charged exactly once. */
+	if (qsk && C.h && !C.tx && KEYER_Busy(&C.keyer)) {
+		if (!prepare_mark())
 			return;
-		}
 		C.tx = C.ready = true;
-		now = C.last = gAppsUptimeMs;  /* an idle keyer ignores the elapsed time: the first mark is full */
-		dt = 0;
-	}
-	/* Spend the preparation inside the gap: count its time once, then let the next mark keep its full length. */
-	if (qsk && C.tx && !C.ready && !KEYER_Tone(&C.keyer) && (C.keyer.paddles | C.keyer.memory) &&
-	    KEYER_RemainingMs(&C.keyer) <= dt + PREP_LEAD_MS) {
-		uint16_t left = KEYER_RemainingMs(&C.keyer);
-		if (!C.rf->prepare(C.h)) {
-			stop(C.rf->why());
-			return;
+		now = C.last = SYSTEM_Ms();
+		dt = 0;                         /* idle acquisition cannot shorten the first mark */
+	} else if (qsk && C.tx && !C.ready && !KEYER_Tone(&C.keyer) &&
+	           (C.keyer.paddles | C.keyer.memory) && remaining <= dt + PREP_LEAD_MS) {
+		/* If a release was seen during the fall, let the contact filter
+		 * settle before committing to a repeat. Preserve a memorised tap. */
+		bool releasing = !C.raw && C.stable && (!C.keyer.memory || C.keyer.squeezed);
+		if (!releasing || dt >= remaining) {
+			uint32_t start = SYSTEM_Ms();
+			if (!prepare_mark())
+				return;
+			C.ready = true;
+			now = SYSTEM_Ms();
+			dt += now - C.last;
+			C.last = now;
+			if (now - start > PREP_MAX_MS) {
+				recover_timing();
+				return;
+			}
+			/* If a fresh tap arrived very late, start it once ready. No catch-up
+			 * burst, truncated mark or replay of contacts after a genuine stall. */
+			if (dt > remaining + 2u)
+				dt = remaining;
+			sample(now);
+			KEYER_Input(&C.keyer, C.reverse ? swapped(C.stable) : C.stable);
 		}
-		C.ready = true;
-		now = gAppsUptimeMs;
-		dt += now - C.last;
-		C.last = now;
-		if (dt > (uint32_t)left + 2u) {
-			recover_timing();
-			return;
-		}
 	}
+	late = remaining && dt > remaining ? dt - remaining : 0;
 	e = KEYER_Tick(&C.keyer, (uint16_t)(dt > 65535u ? 65535u : dt));
 	if (e & KEYER_OVERRUN) {
 		recover_timing();
@@ -373,18 +495,20 @@ void CW_Tick(bool full)
 			stop("CW NOT READY");
 			return;
 		}
-		if (!C.rf || !C.rf->sidetone(TONE_HZ, KEYER_RemainingMs(&C.keyer))) {
-			stop(C.rf->why());              /* CW_Open refuses without the table: never null here */
+		if (!C.rf->sidetone(TONE_HZ, KEYER_RemainingMs(&C.keyer))) {
+			stop(C.rf->why());
 			return;
 		}
-		C.last = gAppsUptimeMs;         /* the mark starts here, after admission and audio */
+		C.last = SYSTEM_Ms();         /* mark starts with the rise, after preparation */
+		late += C.last - now;
+		C.edge_late = late <= 2u ? (uint8_t)late : 0;
 		if (qsk && !C.rf->key(C.h, true)) {
 			stop(C.rf->why());
 			return;
 		}
 		C.keyed = qsk;
 	}
-	/* A complete gap starts at the falling edge, and the DAC ring is cleared before RX unmutes (21 ms of
+	/* The gap starts at the falling edge, and the DAC ring is cleared before RX unmutes (21 ms of
 	 * queued sidetone would otherwise cover the listening gap). */
 	if (e & KEYER_OFF) {
 		if (C.rf)
@@ -394,54 +518,84 @@ void CW_Tick(bool full)
 				stop(C.rf->why());
 				return;
 			}
+			/* A refused rise, aborted element or failed fall never reaches the transcript. */
+			COPY_TxMark(now, C.keyer.dot_ms, C.keyer.element == KEYER_DAH);
 			C.keyed = false;
 			C.ready = false;
 		}
-		C.last = gAppsUptimeMs;
+		/* The fall and RX settle already spent part of this gap. Pay back
+		 * at most one service tick of rounding, never shorten a mark. */
+		late += C.edge_late;
+		C.last = now - (late <= 2u ? late : 0u);
+		C.edge_late = 0;
 	}
 	if (!KEYER_Busy(&C.keyer) && C.h) {
-		(void)rf_stop();
-		C.redraw = true;
+		/* No dial, mode or text change on a normal release. Avoid a
+		 * full redraw between letters, but do display a failed restore. */
+		if (!rf_stop())
+			stop(C.rf->why());
+	} else if (!C.h) {
+		decode(now);
 	}
 	if (C.redraw && !KEYER_Busy(&C.keyer))
 		CW_Draw();
 }
 
+/* Show the dial once. The status line names a separate TX frequency
+ * only when one is in use, and never hides a refusal or release prompt. */
+static void status(const Vfo_t *v)
+{
+	const char *s = C.why;
+	uint16_t color = C.fault ? COLOR_WARN : COLOR_INFO;
+	char b[22];
+
+	if (!s) {
+		s = "TX OFF";
+		if (C.mode == CW_QSK && !v->rx_only) {
+			s = "CW READY";
+			color = COLOR_RX;
+			if (v->tx_freq && v->tx_freq != v->freq) {
+				memcpy(b, "SPLIT TX ", 9);
+				UI_FormatFreq(b + 9, v->tx_freq);
+				s = b;
+				color = COLOR_WARN;
+			}
+		}
+	}
+	CW_Line(104, s, color);
+	if (color == COLOR_RX) {          /* leave split and fault lines unobstructed */
+		UI_PrintString("TX", 94, 104, COLOR_WARN, COLOR_BG, 1);
+		UI_PrintString("RX", 112, 104, COLOR_INFO, COLOR_BG, 1);
+	}
+}
+
 void CW_Draw(void)
 {
-	char b[24], *o;
-	const Vfo_t *v;
+	const Vfo_t *v = APP_Vfo();
+	bool local = C.mode == CW_LOCAL, rx = C.mode == CW_LISTEN;
 
-	if (!C.active || C.waterfall)
+	/* A zero-time tick during recovery can still own the TX grant. */
+	if (!C.active || C.waterfall || C.h)
 		return;
 	C.redraw = false;
 	if (C.full) {
+		char title[] = "CW A";
+		title[3] = APP_Side();
 		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
-		UI_TitleBar("CW RADIO", C.mode == CW_QSK ? "QSK" : C.mode == CW_LOCAL ? "LOCAL" : "RX ONLY");
+		UI_TitleBar(title, rx ? "RX ONLY" : local ? "LOCAL" : "QSK");
+		ST7735S_FillRect(2, 47, 124, 1, COLOR_FAINT);
 		C.full = false;
+		C.dial = 0;
 	}
-	v = APP_Vfo();
-	b[0] = 'R'; b[1] = 'X'; b[2] = ' '; b[3] = APP_Side(); b[4] = ' ';
-	UI_FormatFreq(b + 5, v->freq);
-	UI_PrintPadded(b, 2, 16, COLOR_ACCENT, COLOR_BG, 21);
-	if (C.mode == CW_QSK && !v->rx_only) {
-		b[0] = 'T';
-		UI_FormatFreq(b + 5, v->tx_freq ? v->tx_freq : v->freq);
-		UI_PrintPadded(b, 2, 28, COLOR_TEXT, COLOR_BG, 21);
-	} else {
-		UI_PrintPadded("TX OFF", 2, 28, COLOR_DIM, COLOR_BG, 21);
+	if (C.dial != v->freq) {
+		char b[12];
+		C.dial = v->freq;
+		UI_FormatFreq(b, v->freq);
+		UI_PrintString(b, 10, 16, COLOR_TEXT, COLOR_BG, 2);
 	}
-	UI_PrintPadded(C.reverse ? "PTT-A DAH  PTT-B DIT" : "PTT-A DIT  PTT-B DAH", 2, 40, COLOR_TEXT, COLOR_BG, 21);
-	o = APPS_PutInt(b, C.keyer.wpm);
-	{
-		const char *t = C.keyer.mode == KEYER_MODE_A ? " WPM   IAMBIC A" : " WPM   IAMBIC B";
-		while ((*o++ = *t++)) {}
-	}
-	UI_PrintPadded(b, 2, 52, COLOR_TEXT, COLOR_BG, 21);
-	UI_PrintPadded("UP/DN TUNE   4/6 WPM", 2, 64, COLOR_DIM, COLOR_BG, 21);
-	UI_PrintPadded("1 QSK  2 LOCAL  3 RX", 2, 75, COLOR_DIM, COLOR_BG, 21);
-	UI_PrintPadded("7 A/B  8 SWAP  * WF", 2, 86, COLOR_DIM, COLOR_BG, 21);
-	UI_PrintPadded(C.why ? C.why : C.mode == CW_QSK ? "CW READY" : "LOCAL READY", 2, 100,
-	               C.fault ? COLOR_WARN : COLOR_ACCENT, COLOR_BG, 21);
-	UI_PrintPadded(C.fault ? "1/2/3 RESET  EXIT" : "EXIT BACK", 2, 118, COLOR_DIM, COLOR_BG, 21);
+	COPY_Draw(true, rx, local, C.threshold_db, C.keyer.wpm, C.keyer.mode == KEYER_MODE_B,
+	          C.reverse, C.controls);
+	status(v);
+	UI_PrintPadded(C.fault ? "1/2/3 RESET     EXIT" : C.controls ? "5 BACK      EXIT END" : "5 KEYS   0 CLR   * WF",
+	               1, 118, COLOR_TEXT, COLOR_BAR, 21);
 }

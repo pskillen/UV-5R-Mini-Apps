@@ -176,4 +176,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("MDC ID", enter, key, tick, leave, "SHOWS MDC1200 UNIT\nNUMBERS HEARD\nUP/DN  TUNE\n#      CLEAR\nEXIT   LEAVE");
+USER_APP("MDC ID", enter, key, tick, leave, "SHOWS MDC1200 UNIT\nNUMBERS HEARD\nUP/DN  TUNE\n#  CLEAR\nEXIT  LEAVE");

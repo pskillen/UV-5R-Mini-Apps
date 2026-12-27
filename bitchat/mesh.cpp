@@ -83,6 +83,8 @@ void text_of(char *to, const uint8_t *p, unsigned n, unsigned max)
 	for (unsigned i = 0; i < n && k < max; i++)
 		if (p[i] < 0x80u)
 			to[k++] = p[i] < ' ' ? ' ' : (char)p[i];
+		else if ((p[i] == 0xC3u) && i + 1u < n && (p[i + 1u] & 0xC0u) == 0x80u)
+			to[k++] = (char)(p[++i] + 0x40u);       // U+00C0..U+00FF, the accented letters: one Latin-1 byte, as the system draws
 		else if (p[i] >= 0xC0u)                 // a letter the radio doesn't have
 			to[k++] = '?';
 	to[k] = 0;

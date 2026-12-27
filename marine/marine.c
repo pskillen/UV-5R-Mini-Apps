@@ -150,4 +150,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("MARINE", enter, key, tick, leave, false, false,
-	"0-9     CHANNEL\nUP/DN   NEXT ONE\n*       CHANNEL 16\n=       SHIP / COAST\nEXIT    LEAVE", 0);
+	"0-9  CHANNEL\nUP/DN  NEXT ONE\n*  CHANNEL 16\n=  SHIP/COAST\nEXIT  LEAVE", 0);

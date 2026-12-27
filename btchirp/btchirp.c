@@ -140,4 +140,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("BT CPS", enter, key, tick, leave, false, false,
-                               "CPS OVER BLUETOOTH\nPC: BLE_SERIAL.PY\nPORT SOCKET://\nLOCALHOST:5005\n5 PAIRING MODE\nEXIT BACK", 0);
+                               "CPS OVER BLUETOOTH\nPC: BLE_SERIAL.PY\nPORT SOCKET://\nLOCALHOST:5005\n5  PAIRING MODE\nEXIT  BACK", 0);

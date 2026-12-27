@@ -63,4 +63,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("AUDIO LINK", enter, key, tick, leave, false, false, "MENU ON/OFF\nEXIT BACK, KEEPS\n SENDING", 0);
+USER_APP_FULL("AUDIO LINK", enter, key, tick, leave, false, false, "MENU  ON/OFF\nEXIT  KEEPS SENDING", 0);

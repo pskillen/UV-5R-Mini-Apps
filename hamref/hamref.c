@@ -106,4 +106,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("HAM REF", enter, key, tick, leave, false, false,
-	"UP/DN   SCROLL\n* #     SECTION\n1-4     SECTION\nEXIT    LEAVE", 0);
+	"UP/DN  SCROLL\n* #  SECTION\n1-4  SECTION\nEXIT  LEAVE", 0);

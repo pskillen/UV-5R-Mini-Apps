@@ -1,0 +1,23 @@
+{
+  "name": "APRS KISS",
+  "title": "APRS KISS",
+  "version": "2.0",
+  "author": "@runestone74",
+  "category": "Bluetooth",
+  "description": "Bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, Radio Messenger, RadioMail, Garmin Connect IQ). Heard AX.25 frames are forwarded as KISS with a 2 KB store-and-forward cache (AGE/END) and optional TEL battery/RSSI telemetry; incoming KISS frames transmit through the radio's own TX checks. Also runs in background via MODULATION = APRS KISS with standalone station list, messages, quick replies, auto-ACK, and frequency presets.",
+  "system": "1.0.26",
+  "sources": [
+    "aprs_kiss.c",
+    "kiss.c",
+    "gatt_kiss.c",
+    "fcache.c",
+    "aprspos.c",
+    "kiss.h",
+    "gatt_kiss.h",
+    "fcache.h",
+    "aprspos.h"
+  ],
+  "picture": "aprs_kiss.png",
+  "needs": "BT_Raw",
+  "warning": "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
+}

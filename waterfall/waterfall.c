@@ -177,4 +177,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_FULL("WATERFALL", enter, key, tick, leave, false, false,
-	"4 6     MARKER\nUP/DN   MOVE\n* #     STEP\nMENU    TUNE THERE\nEXIT    LEAVE", 0);
+	"4 6  MARKER\nUP/DN  MOVE\n* #  STEP\nMENU  TUNE THERE\nEXIT  LEAVE", 0);

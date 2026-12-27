@@ -125,4 +125,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_FULL("BT INFO", enter, key, tick, leave, false, false, "EXIT    LEAVE", 0);
+USER_APP_FULL("BT INFO", enter, key, tick, leave, false, false, "EXIT  LEAVE", 0);

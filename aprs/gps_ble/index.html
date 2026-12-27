@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UV-5R Mini APRS GPS</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 1.2rem auto; max-width: 36rem; padding: 0 1rem; line-height: 1.4; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  p { margin: .5rem 0; }
+  button { font: inherit; padding: .65rem 1rem; margin: .35rem .35rem .35rem 0; border-radius: .4rem; border: 1px solid #888; background: #2d6cdf; color: #fff; }
+  button.secondary { background: transparent; color: inherit; }
+  button:disabled { opacity: .5; }
+  pre { background: #8881; border: 1px solid #8884; border-radius: .4rem; padding: .6rem; min-height: 5rem; white-space: pre-wrap; word-break: break-word; }
+  small { opacity: .8; }
+</style>
+</head>
+<body>
+<h1>UV-5R Mini APRS GPS</h1>
+<p>Writes <code>$GPS,&lt;lat&gt;,&lt;lon&gt;</code> to the radio's BLE serial link while the APRS app (or
+<code>MODULATION = APRS</code>) is active. Pair the phone with the radio once; the default firmware only lets
+paired hosts use the serial link.</p>
+<p><small>Needs Bluetooth LE Web Bluetooth (Chrome/Edge on Android) and this page served over HTTPS (or
+localhost). The radio must be in range and its APRS app/mode running.</small></p>
+<p>
+  <button id="send">Connect &amp; send</button>
+  <button id="loc" class="secondary">Use GPS &amp; send</button>
+  <button id="forget" class="secondary">Forget device</button>
+</p>
+<pre id="out" aria-live="polite"></pre>
+<script>
+'use strict';
+const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const KEY     = 'uv5r_aprs_gps_device';
+const $ = id => document.getElementById(id);
+let busy = false;
+
+function log(s) {
+  const o = $('out');
+  o.textContent += (o.textContent ? '\n' : '') + s;
+  o.scrollTop = o.scrollHeight;
+}
+
+function fmt(n) { return Number(n).toFixed(6); }
+
+function payload(lat, lon) {
+  lat = Number(lat); lon = Number(lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180)
+    throw new Error('coordinates out of range');
+  return '$GPS,' + fmt(lat) + ',' + fmt(lon) + '\n';
+}
+
+function setBusy(v) {
+  busy = v;
+  for (const b of document.querySelectorAll('button')) b.disabled = v;
+}
+
+async function connect(device, text) {
+  if (!device || !device.gatt) throw new Error('no Bluetooth device');
+  log('connecting to ' + (device.name || device.id) + '...');
+  const server = await device.gatt.connect();
+  try {
+    const svc = await server.getPrimaryService(SERVICE);
+    const ch = await svc.getCharacteristic(RX);
+    const data = new TextEncoder().encode(text);
+    for (let i = 0; i < data.length; i += 20) {       // ATT MTU 23: at most 20 bytes per write
+      await ch.writeValue(data.slice(i, i + 20));     // write with response: the last chunk is delivered before disconnecting
+    }
+    log('sent: ' + text.trim());
+  } finally {
+    if (device.gatt.connected) device.gatt.disconnect();
+    log('disconnected');
+  }
+}
+
+async function pickDevice() {
+  if (!navigator.bluetooth) throw new Error('Web Bluetooth is not available in this browser');
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [{ services: [SERVICE] }],
+    optionalServices: [SERVICE]
+  });
+  localStorage.setItem(KEY, device.id);
+  return device;
+}
+
+async function grantedDevice() {
+  if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') return null;
+  const list = await navigator.bluetooth.getDevices();
+  if (!list.length) return null;
+  const id = localStorage.getItem(KEY);
+  return list.find(d => d.id === id) || list[0];
+}
+
+function geolocation() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('geolocation is not available'));
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      e => reject(new Error('geolocation failed: ' + (e.message || e.code))),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  });
+}
+
+async function send(lat, lon, auto) {
+  if (busy) return;
+  let text;
+  try { text = payload(lat, lon); }
+  catch (e) { log('error: ' + e.message); return; }
+  setBusy(true);
+  try {
+    let device = null;
+    if (auto) {
+      try { device = await grantedDevice(); } catch (e) { log('permitted-device lookup failed: ' + e.message); }
+      if (device) {
+        try { await connect(device, text); return; }
+        catch (e) { log('auto connect failed: ' + e.message); }
+      }
+      log('no permitted device yet: tap Connect & send once to choose it');
+      return;
+    }
+    device = await pickDevice();
+    await connect(device, text);
+  } catch (e) {
+    log('error: ' + (e.message || e));
+    if (String(e).includes('User cancelled') || e.name === 'NotFoundError') log('cancelled or radio not found');
+    if (e.name === 'SecurityError' || /auth|encrypt/i.test(String(e))) log('pair the phone with the radio first (radio: BT SERIAL, key 5; enter the code shown on the radio)');
+  } finally {
+    setBusy(false);
+  }
+}
+
+$('send').addEventListener('click', async () => {
+  // Coordinates from the URL if given (MacroDroid), else the phone's GPS.
+  const q = new URLSearchParams(location.search);
+  if (q.has('lat') && q.has('lon')) { await send(q.get('lat'), q.get('lon'), false); return; }
+  setBusy(true);
+  try { const p = await geolocation(); setBusy(false); await send(p.lat, p.lon, false); }
+  catch (e) { log('error: ' + e.message); setBusy(false); }
+});
+
+$('loc').addEventListener('click', async () => {
+  if (busy) return;
+  setBusy(true);
+  try { const p = await geolocation(); setBusy(false); await send(p.lat, p.lon, false); }
+  catch (e) { log('error: ' + e.message); setBusy(false); }
+});
+
+$('forget').addEventListener('click', () => {
+  localStorage.removeItem(KEY);
+  log('saved device id cleared');
+});
+
+(async () => {
+  log('ready');
+  if (!navigator.bluetooth) log('Web Bluetooth is not available here: use Chrome or Edge on Android over HTTPS');
+  const q = new URLSearchParams(location.search);
+  if (q.has('lat') && q.has('lon')) {
+    try { log('payload: ' + payload(q.get('lat'), q.get('lon')).trim()); }
+    catch (e) { log('error: ' + e.message); return; }
+    if (q.get('auto') === '1') await send(q.get('lat'), q.get('lon'), true);
+  }
+})();
+</script>
+</body>
+</html>
