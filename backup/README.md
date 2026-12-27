@@ -14,7 +14,9 @@ The copy includes firmware, calibration, settings, channels, app data and any se
 2. Start the receiver within one minute. Compare **CHECK** with the last four hexadecimal digits of its session code. If they differ, cancel the transfer. The code helps spot a mix-up. It cannot prove who is on the other end.
 3. Only while BACKUP shows **HOLD PTT-B 1 SEC**, and only if the codes match and you intend to send both chips, hold PTT-B until **RELEASE PTT-B**, then release it. Open normally uses PTT to transmit outside this app. **Do not press PTT on a different screen, if the radio is locked, or if the prompt is missing.** If the prompt expires, start again.
 4. **PASS 1 OF 2** and **PASS 2 OF 2** show the chip and overall percentage sent. Allow at least 23 minutes for both passes. The transfer can continue while the screen is asleep.
-5. **TRANSFER ENDED** means the transfer closed. Check the receiver's result before trusting any files. It must have received 1 MiB internal and 2 MiB external twice, matched both passes byte for byte and checked the final reply. **STOPPED**, an unexpected screen, a timeout or a mismatch invalidates the attempt. Keep PTT released, close the app and discard partial files. Each fresh attempt requires approval again.
+5. **TRANSFER ENDED** means the radio has finished sending. Check the receiver's result before trusting any files. It must have received 1 MiB internal and 2 MiB external twice, matched both passes byte for byte and checked the final reply. The receiver then waits for 50 ms of silence and checks for pending input before closing the port. It rejects any extra bytes it detects through that check. Later bytes can go undetected.
+
+**STOPPED**, an unexpected screen, a timeout or a mismatch invalidates the attempt. Keep PTT released, close the app and discard partial files. Each fresh attempt requires approval again.
 
 **To cancel, stop the receiver immediately.** Keep both PTT buttons released. Press and release **EXIT**. The first press may only wake the screen or close help. If BACKUP is still open, press **EXIT** again. Check for **STOPPED** or a return to the menu.
 
