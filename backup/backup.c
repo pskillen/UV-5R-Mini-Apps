@@ -47,7 +47,6 @@ static void enter(void)
 	opened = since = last_tick = SYSTEM_Ms();
 	nonce = challenge = seq = used = sent = 0;
 	claimed = false;
-	APP_HoldSaves(true);
 	keys = SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
 	port = SYS_Feature(SYS_FEATURE_SERIAL, SERIAL_FEATURE_REV);
 	if (!keys || keys->size < sizeof(*keys) || keys->rev != INPUT_FEATURE_REV ||
@@ -66,7 +65,6 @@ static void leave(void)
 {
 	if (claimed)
 		stop("CANCELLED");
-	APP_HoldSaves(false);
 }
 
 static AppsResult_t key(KEY_Code_t k)
