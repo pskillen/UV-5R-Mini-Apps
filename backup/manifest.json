@@ -1,0 +1,12 @@
+{
+  "name": "BACKUP",
+  "title": "Backup",
+  "version": "1.0",
+  "category": "Tools",
+  "description": "Read both flash chips twice over a wired cable with a compatible local receiver and approval on the radio.",
+  "warning": "Experimental. The backup contains private settings and calibration. Installation changes flash. No restore function.",
+  "source": "backup.c",
+  "picture": "backup.png",
+  "needs": "SYS_FEATURE_SERIAL",
+  "system": "1.0.25"
+}
