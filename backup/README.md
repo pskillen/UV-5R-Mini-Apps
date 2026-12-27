@@ -10,11 +10,13 @@ The copy includes firmware, calibration, settings, channels, app data and any se
 
 ![BACKUP waiting for the receiver with PTT released](backup.png)
 
-1. Open **MENU → APPS → BACKUP**. Keep both PTT buttons released. **START RECEIVER** means the app has claimed both PTT contacts and the cable. A local receiver implementing [wire version 1](WIRE.md) is required separately. Disconnect other programming and remote-control software.
-2. Start the receiver within one minute. Compare **CHECK** with the last four hexadecimal digits of its session code. If they differ, use **EXIT**. The code helps spot a mix-up. It cannot prove who is on the other end.
+1. Close any background apps on the radio and disconnect other programming and remote-control software. Open **MENU → APPS → BACKUP**. Keep both PTT buttons released. **START RECEIVER** means the app has claimed both PTT contacts and the cable. A local receiver implementing [wire version 1](WIRE.md) is required separately.
+2. Start the receiver within one minute. Compare **CHECK** with the last four hexadecimal digits of its session code. If they differ, cancel the transfer. The code helps spot a mix-up. It cannot prove who is on the other end.
 3. Only while BACKUP shows **HOLD PTT-B 1 SEC**, and only if the codes match and you intend to send both chips, hold PTT-B until **RELEASE PTT-B**, then release it. Open normally uses PTT to transmit outside this app. **Do not press PTT on a different screen, if the radio is locked, or if the prompt is missing.** If the prompt expires, start again.
-4. **PASS 1 OF 2** and **PASS 2 OF 2** show the chip and overall percentage sent. Allow at least 23 minutes for both passes. The system may dim or sleep the screen. **EXIT** cancels while the app is open. To cancel from the receiver, stop requesting data.
+4. **PASS 1 OF 2** and **PASS 2 OF 2** show the chip and overall percentage sent. Allow at least 23 minutes for both passes. The transfer can continue while the screen is asleep.
 5. **TRANSFER ENDED** means the transfer closed. Check the receiver's result before trusting any files. It must have received 1 MiB internal and 2 MiB external twice, matched both passes byte for byte and checked the final reply. **STOPPED**, an unexpected screen, a timeout or a mismatch invalidates the attempt. Keep PTT released, close the app and discard partial files. Each fresh attempt requires approval again.
+
+**To cancel, stop the receiver immediately.** Keep both PTT buttons released. Press and release **EXIT**. The first press may only wake the screen or close help. If BACKUP is still open, press **EXIT** again. Check for **STOPPED** or a return to the menu.
 
 Open's input feature claims both PTT contacts while the app is open, including on its error and completion screens once claimed. The supported source samples these separately from remote keypad events. It mutes contacts held across app closure until released. A swapped PTT mapping, a cable fault or a different system build can affect what the radio sees. No physical testing has established how a particular radio behaves.
 
