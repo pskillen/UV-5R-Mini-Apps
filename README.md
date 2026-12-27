@@ -12,6 +12,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
 | [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
+| [BACKUP](backup) | **Experimental.** Two complete flash reads with on-radio approval and a separate wired receiver | Tools |
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
