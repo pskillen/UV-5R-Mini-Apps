@@ -1,0 +1,11 @@
+{
+  "name": "MESHCORE",
+  "title": "MeshCore",
+  "version": "0.1",
+  "category": "Bluetooth",
+  "description": "Use a MeshCore Bluetooth companion via a paired computer running bridge.py. Read channel messages, browse contacts and send direct texts.",
+  "sources": ["meshcore.c", "meshcore.h", "link.c"],
+  "picture": "meshcore.png",
+  "system": "1.0.18",
+  "warning": "Experimental. Requires a computer running the Bluetooth bridge. Reading consumes the companion inbox."
+}
