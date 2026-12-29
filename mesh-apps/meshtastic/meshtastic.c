@@ -89,7 +89,36 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		return APPS_STAY;
 	}
+	if (m->state == PAIR) {
+		if (k == KEY_ACT_EXIT) {
+			fail("PAIR CANCELLED");
+			return APPS_STAY;
+		}
+		const BleCentralFeature_t *pair_api = BLE_Central();
+		if (!pair_api || pair_api->status(m->handle) != BLE_CENTRAL_PIN)
+			return APPS_STAY;
+		int digit = KEY_Digit(k);
+		if (digit >= 0 && m->pin_len < 6) {
+			m->pin[m->pin_len++] = (char)('0' + digit);
+		} else if (k == KEY_STAR && m->pin_len) {
+			m->pin[--m->pin_len] = 0;
+		} else if (k == KEY_ACT_MENU && m->pin_len == 6) {
+			uint32_t pin = 0;
+			for (unsigned i = 0; i < 6; i++)
+				pin = pin * 10 + (unsigned)(m->pin[i] - '0');
+			memset(m->pin, 0, sizeof m->pin);
+			m->pin_len = 0;
+			const BleCentralFeature_t *api = BLE_Central();
+			if (!api || !api->pair(m->handle, pin))
+				fail("PAIR FAILED");
+		}
+		return APPS_STAY;
+	}
 	if (k == KEY_ACT_EXIT) {
+		if (m->state == MODE) {
+			m->state = SCAN;
+			return APPS_STAY;
+		}
 		if (m->state != READY || m->view == CHAT)
 			return APPS_EXIT;
 		m->view = CHAT;
@@ -101,9 +130,18 @@ static AppsResult_t key(KEY_Code_t k)
 		if (k == KEY_ACT_DOWN && m->selected + 1 < m->nodes)
 			m->selected++;
 		if (k == KEY_ACT_MENU && m->nodes)
-			connect_node();
+			m->state = MODE;
 		else if (k == KEY_9)
 			scan();
+	} else if (m->state == MODE) {
+		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN)
+			m->pin_mode = !m->pin_mode;
+		if (k == KEY_ACT_MENU) {
+			if (m->pin_mode && !BLE_Central())
+				fail("UPDATE SYSTEM FOR PIN");
+			else
+				connect_node();
+		}
 	} else if (m->state == FAILED) {
 		if (k == KEY_ACT_MENU || k == KEY_9)
 			scan();
@@ -347,12 +385,12 @@ static void draw(void)
 				"NOTIFICATIONS", "CONFIG", "READ", "LONG READ", "SEND" };
 			Print(3, stage[m->request], COLOR_DIM);
 		}
-		Print(5, "Check node is NO_PIN", COLOR_TEXT);
+		Print(5, "Check node and mode", COLOR_TEXT);
 		Print(6, "Disconnect phone", COLOR_TEXT);
 		Print(9, "MENU SCAN  EXIT CLOSE", COLOR_INFO);
 	} else if (m->state == SCAN) {
 		Clear("MESHTASTIC", "SCAN");
-		Print(0, "NO_PIN TEST NODES", COLOR_WARN);
+		Print(0, "SELECT A NODE", COLOR_INFO);
 		if (!m->nodes)
 			Print(3, "Looking for nodes...", COLOR_DIM);
 		for (unsigned i = 0; i < m->nodes; i++) {
@@ -367,6 +405,28 @@ static void draw(void)
 		}
 		Print(8, "UP/DN PICK  9 RESCAN", COLOR_DIM);
 		Print(9, "MENU CONNECT", COLOR_INFO);
+	} else if (m->state == MODE) {
+		Clear("BLUETOOTH", "MODE");
+		Print(1, m->node[m->selected].name, COLOR_INFO);
+		Print(3, m->pin_mode ? "  NO_PIN" : "> NO_PIN", m->pin_mode ? COLOR_DIM : COLOR_RX);
+		Print(4, m->pin_mode ? "> PIN" : "  PIN", m->pin_mode ? COLOR_RX : COLOR_DIM);
+		Print(7, "Match node setting", COLOR_TEXT);
+		Print(9, "UP/DN  MENU  EXIT", COLOR_INFO);
+	} else if (m->state == PAIR) {
+		Clear("BLUETOOTH", "PAIR");
+		const BleCentralFeature_t *api = BLE_Central();
+		if (api && api->status(m->handle) == BLE_CENTRAL_PIN) {
+			Print(1, "Enter node PIN", COLOR_INFO);
+			char masked[7];
+			for (unsigned i = 0; i < 6; i++) masked[i] = i < m->pin_len ? '*' : '_';
+			masked[6] = 0;
+			Print(3, masked, COLOR_TEXT);
+			Print(7, "* DELETE", COLOR_DIM);
+			Print(9, "MENU OK  EXIT CANCEL", COLOR_INFO);
+		} else {
+			Print(3, "Pairing...", COLOR_TEXT);
+			Print(9, "EXIT CANCEL", COLOR_WARN);
+		}
 	} else if (m->state != READY) {
 		Clear("MESHTASTIC", "LINK");
 		Print(1, m->node[m->selected].name, COLOR_INFO);
@@ -426,4 +486,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("MESHTASTIC", enter, key, tick, leave, "NO_PIN TEST NODE\nMENU CONNECT\n0 CHATS\n1 WRITE IN CHAT\n2 PEERS, MENU FOR DM\n3 NODE, 9 DISCONNECT\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE\nME > NODE IS BLE ONLY");
+USER_APP("MESHTASTIC", enter, key, tick, leave, "SELECT NODE AND MODE\nMENU CONNECT\n0 CHATS\n1 WRITE IN CHAT\n2 PEERS, MENU FOR DM\n3 NODE, 9 DISCONNECT\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE\nME > NODE IS BLE ONLY");

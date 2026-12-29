@@ -1,4 +1,4 @@
-# MESHTASTIC 0.3
+# MESHTASTIC 0.4
 
 MESHTASTIC turns an Open UV-5R Mini into a keypad and screen for a nearby Meshtastic node. The node handles LoRa. You can put your phone away once the node is set up.
 
@@ -8,7 +8,7 @@ MESHTASTIC turns an Open UV-5R Mini into a keypad and screen for a nearby Meshta
 
 ## Prepare a test node
 
-Use a spare node with a test channel and no sensitive settings or messages. Set Bluetooth to **NO_PIN** temporarily in the [Meshtastic Bluetooth settings](https://meshtastic.org/docs/configuration/radio/bluetooth/). Anyone nearby may be able to connect and read or change the node's settings. Disconnect the phone from this node. Restore PIN protection after testing.
+Use a spare node with a test channel and no sensitive settings or messages. Configure Bluetooth in the [Meshtastic Bluetooth settings](https://meshtastic.org/docs/configuration/radio/bluetooth/). Fixed and random PIN modes require a Mini system with the BLE central pairing feature. NO_PIN also works on older supported systems, but anyone nearby may be able to connect and read or change the node's settings. Disconnect the phone from this node.
 
 Channel 0 is a broadcast. A DM goes to one node ID. Check the full ID on the compose screen, especially if two peers share a name. The node handles mesh encryption. A DM label only describes addressing. It does not guarantee privacy, particularly with NO_PIN enabled.
 
@@ -18,10 +18,10 @@ The app accepts direct texts addressed to the connected node and broadcasts on c
 
 If you installed the earlier **MESH** prototype, the Mini sees **MESHTASTIC** as a separate app. Use **MESHTASTIC** for this version.
 
-1. Add the [mesh apps folder](../README.md) to the Apps page and choose MESHTASTIC. For a local build, open [Make an app](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#make). Use **Open files** to select the single `meshtastic.app.txt` export or select `meshtastic.c`, `meshtastic.h`, `protocol.c`, `link.c` and `manifest.json` together.
-2. For a local build, choose **Build**. With the Mini connected, choose **Install**. The Mini needs an Open UV-5R Mini system with Bluetooth, version 1.0.18 or later.
-3. On the Mini, open **MENU → BLUETOOTH → MESHTASTIC**. UP and DOWN select among up to six discovered nodes. The four hex digits are the end of the Bluetooth address. Press **MENU** to connect. **9** refreshes the scan.
-4. Wait for **MESHTASTIC CH 0**. The node may send a large list of peers first. If you see **PIN REQUIRED**, check the test node's Bluetooth mode. If no node appears, check Bluetooth is enabled and disconnect any other client.
+1. Add the [mesh apps folder](../README.md) to the Apps page and choose MESHTASTIC. For a local build, open [Make an app](https://megathelegend.github.io/Open-UV5R-Mini/remote.html#make). Use **Open files** to select the single `meshtastic.app.txt` export or select `meshtastic.c`, `meshtastic.h`, `central.h`, `protocol.c`, `link.c` and `manifest.json` together.
+2. For a local build, choose **Build**. With the Mini connected, choose **Install**. The Mini needs an Open UV-5R Mini system with Bluetooth, version 1.0.18 or later. Build with the older system SDK for NO_PIN support on 1.0.18; a build made with a newer SDK may require a newer system.
+3. On the Mini, open **MENU → BLUETOOTH → MESHTASTIC**. UP and DOWN select among up to six discovered nodes. The four hex digits are the end of the Bluetooth address. Press **MENU**, choose **NO_PIN** or **PIN** to match the node, then press **MENU** to connect. **9** refreshes the scan.
+4. Wait for **MESHTASTIC CH 0**. The node may send a large list of peers first. For PIN mode, enter the six digits shown by the node, including leading zeros; **\*** deletes and **MENU** submits. The PIN is used only for this connection. If pairing is unavailable, update the Mini system or select NO_PIN only when the node uses it. If no node appears, check Bluetooth is enabled and disconnect any other client.
 
 ## Keys
 
@@ -44,7 +44,7 @@ Use a second Meshtastic node on the same primary channel and LoRa settings. Keep
 2. Send a different broadcast from the Mini. **WROTE TO NODE** means the local Bluetooth write succeeded. Verify receipt on the second node to confirm delivery over LoRa.
 3. Press **2**, select the second node and press **MENU**. Type a DM with **1**. Check the node ID, send and verify it arrives in the second node’s direct chat. Reply there, then check **0** on the Mini. The two messages should be in the DM thread and absent from channel 0.
 4. Press **3**, then **9**, reconnect and repeat. If the link drops, **MENU** starts a fresh scan. **SEND UNKNOWN** means the write was unconfirmed. Check the other node before resending.
-5. Record the Mini system version, node model and firmware, and the exact screen or failure stage. Restore PIN protection.
+5. Record the Mini system version, node model and firmware, and the exact screen or failure stage.
 
 ## Development
 

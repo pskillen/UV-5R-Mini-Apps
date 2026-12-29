@@ -94,9 +94,13 @@ static bool event(const uint8_t *p, uint16_t n)
 
 void stop_link(void)
 {
-	if (!m || !m->active)
+	if (!m)
 		return;
-	if (m->state == SCAN)
+	memset(m->pin, 0, sizeof m->pin);
+	m->pin_len = 0;
+	if (!m->active)
+		return;
+	if (m->state == SCAN || m->state == MODE)
 		BT_LeScanStop();
 	if (m->state == CONNECT)
 		ll_hci_create_conn_cancel();
@@ -399,9 +403,17 @@ static void receive(void)
 			m->connected = m->dirty = true;
 			gBtRaw.links = 1;
 			m->handle = h;
-			m->state = DISCOVER;
 			m->mtu = 23;
-			request(EXCHANGE);
+			if (m->pin_mode) {
+				const BleCentralFeature_t *api = BLE_Central();
+				m->state = PAIR;
+				m->activity = gAppsUptimeMs;
+				if (!api || !api->pair(h, UINT32_MAX))
+					fail("PAIR FAILED");
+			} else {
+				m->state = DISCOVER;
+				request(EXCHANGE);
+			}
 		} else if (kind == REJECT && m->state == CONNECT)
 			fail("CONNECT FAILED");
 		else if (m->connected && h == m->handle) {
@@ -415,7 +427,7 @@ static void receive(void)
 				m->received = 0;
 				if (cid == 4)
 					response(m->frame + 4, len);
-				else if (cid == 6)
+				else if (cid == 6 && !(m->pin_mode && m->state == PAIR))
 					fail("PAIRING REQUESTED");
 				else if (cid == 5 && len >= 4 && m->frame[4] == 0x12) {
 					/* Decline a connection interval change. Send between frames. */
@@ -430,6 +442,31 @@ void work(void)
 {
 	if (!m->active)
 		return;
+	if (m->pin_mode && m->connected) {
+		const BleCentralFeature_t *api = BLE_Central();
+		int status = api ? api->status(m->handle) : BLE_CENTRAL_UNSUPPORTED;
+		if (m->state == PAIR) {
+			if (status == BLE_CENTRAL_SECURE) {
+				memset(m->pin, 0, sizeof m->pin);
+				m->pin_len = 0;
+				m->state = DISCOVER;
+				m->dirty = true;
+				request(EXCHANGE);
+			} else if (status == BLE_CENTRAL_FAILED || status == BLE_CENTRAL_UNSUPPORTED || status == BLE_CENTRAL_IDLE) {
+				fail("PAIR FAILED");
+				return;
+			} else {
+				m->dirty = true;
+				if (gAppsUptimeMs - m->activity > 60000u) {
+					fail("PAIR TIMEOUT");
+					return;
+				}
+			}
+		} else if (status != BLE_CENTRAL_SECURE) {
+			fail("SECURITY LOST");
+			return;
+		}
+	}
 	if (m->overflow) {
 		fail("BLE OVERFLOW");
 		return;

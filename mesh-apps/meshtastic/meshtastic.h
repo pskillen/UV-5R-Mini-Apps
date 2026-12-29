@@ -2,6 +2,7 @@
 #include "app/userapp.h"
 #include "app/scratch.h"
 #include "bt/bt.h"
+#include "central.h"
 
 enum { NODES = 6, PEERS = 32, MESSAGES = 12, TYPED = 60, BODY = 237, RING = 2048, MTU = 517 };
 typedef struct {
@@ -18,14 +19,16 @@ typedef struct {
 	bool own, unread;
 	char text[BODY + 1];
 } Message;
-typedef enum { SCAN, CONNECT, DISCOVER, SYNC, READY, FAILED } State;
+typedef enum { SCAN, CONNECT, DISCOVER, SYNC, READY, FAILED, MODE, PAIR } State;
 typedef enum { CHAT, WRITE, LIST, INFO, CHATS } View;
 typedef enum { IDLE, EXCHANGE, SERVICE, CHARS, DESCRIPTORS, SUBSCRIBE, CONFIG, READ, BLOB, SEND } Request;
 typedef struct {
 	State state;
 	View view;
 	const char *note;
-	bool dirty, active, connected, pending, drain;
+	bool dirty, active, connected, pending, drain, pin_mode;
+	char pin[7];
+	uint8_t pin_len;
 	uint8_t selected, nodes, peers, messages, scroll, next, signal, page;
 	uint32_t mine, nonce, packet_id, refresh, activity, progress, poll;
 	uint32_t thread, targets[PEERS]; /* freeze menu order while new packets arrive */

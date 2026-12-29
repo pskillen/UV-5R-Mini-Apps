@@ -94,6 +94,7 @@ def run(exe):
         cmd("R 012345678abc04050942617365")
         tick(101)
         screen("scan")
+        cmd("K MENU")
         assert "connect 36 " + ADDR.hex() + " 1" in cmd("K MENU")
         cmd("E 3e13010001000001" + ADDR[::-1].hex() + "2400000090010000")
         tick()
@@ -301,6 +302,39 @@ def run(exe):
     tick(1002)
     assert "SEND UNKNOWN" in cmd("?")[0]
     assert not frames and not raw
+    # PIN mode on an older system fails before connecting.
+    key("MENU")
+    cmd("R " + ADDR.hex() + "000201061107" + SERVICE.hex())
+    tick()
+    key("MENU")
+    key("DOWN")
+    key("MENU")
+    assert "UPDATE SYSTEM FOR PIN" in cmd("?")[0]
+    key("MENU")
+    cmd("F 0")
+    cmd("R " + ADDR.hex() + "000201061107" + SERVICE.hex())
+    tick()
+    key("MENU")
+    key("DOWN")
+    key("MENU")
+    cmd("E 3e13010001000001" + ADDR[::-1].hex() + "2400000090010000")
+    tick()
+    assert not frames
+    cmd("F 2")
+    tick()
+    for k in "001235": key(k)
+    key("STAR")
+    key("4")
+    screen("pin")
+    key("MENU")
+    assert "mock 1 1" in cmd("F 1")
+    assert not frames
+    cmd("F 3")
+    tick()
+    expect(bytes.fromhex("020502"))
+    cmd("F 4")
+    tick()
+    assert "SECURITY LOST" in cmd("?")[0]
     proc.stdin.close()
     assert "left 0 0" in proc.stdout.read() and proc.wait() == 0
     print("PASS: scan, GATT discovery, sync, fragmented reads/writes, broadcasts, peer selection, DM isolation and replies, keypad, history, peers, retry, PIN refusal, disconnect, timeout and cleanup")
