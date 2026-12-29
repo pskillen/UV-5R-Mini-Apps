@@ -70,7 +70,7 @@ const char *peer_name(uint32_t id, char fallback[10])
  * connection. A packet with no timestamp must not invent a new UTC time. */
 static void update_peer(uint32_t id, uint32_t utc, Bytes user)
 {
-	if (!id || id == m->mine || id == 0xffffffffu)
+	if (!id || id == m->mine || id >= 0xfffffffeu)
 		return;
 	Peer p = { .id = id };
 	unsigned i = 0;
@@ -100,24 +100,42 @@ static void update_peer(uint32_t id, uint32_t utc, Bytes user)
 	m->dirty = true;
 }
 
-static void add_message(uint32_t from, uint32_t id, bool own, Bytes text)
+unsigned history(uint32_t thread, unsigned at, Message **out)
+{
+	unsigned count = 0;
+	if (out)
+		*out = 0;
+	for (unsigned i = 0; i < m->messages; i++) {
+		Message *msg = &m->msg[(m->next + MESSAGES - 1 - i) % MESSAGES];
+		if (msg->thread == thread && count++ == at && out)
+			*out = msg;
+	}
+	return count;
+}
+
+static void add_message(uint32_t thread, uint32_t from, uint32_t id, bool own, Bytes text)
 {
 	Message *msg = &m->msg[m->next];
 	msg->from = from;
 	msg->id = id;
 	msg->own = own;
+	msg->thread = thread;
+	msg->unread = !own && (thread != m->thread || m->view != CHAT || m->scroll);
 	printable(msg->text, text, BODY);
 	m->next = (m->next + 1) % MESSAGES;
 	if (m->messages < MESSAGES)
 		m->messages++;
-	if ((m->view == CHAT || m->view == CHATS) && m->scroll && m->scroll < m->messages - 1)
+	if (m->scroll && thread == m->thread)
 		m->scroll++;
+	unsigned count = history(m->thread, 0, 0);
+	if (m->scroll >= count)
+		m->scroll = count ? count - 1 : 0;
 	m->dirty = true;
 }
 
 void record_sent(void)
 {
-	add_message(m->mine, 0, true, (Bytes){ (const uint8_t *)m->edit, m->entry.len });
+	add_message(m->thread, m->mine, 0, true, (Bytes){ (const uint8_t *)m->edit, m->entry.len });
 	m->edit[0] = 0;
 }
 
@@ -126,21 +144,23 @@ static void packet(Bytes pkt)
 	uint32_t from = field(pkt, 1, 5).v, id = field(pkt, 6, 5).v;
 	Bytes data = field(pkt, 4, 2).b, payload = field(data, 2, 2).b;
 	unsigned port = field(data, 1, 0).v;
-	if (!from || from == m->mine)
+	if (!from || from >= 0xfffffffeu || from == m->mine)
 		return;
 	update_peer(from, field(pkt, 7, 5).v, port == 4 ? payload : (Bytes){0});
-	/* Never invite a broadcast reply to a DM or to another channel. */
-	if (port != 1 || !payload.n || field(pkt, 2, 5).v != 0xffffffffu || field(pkt, 3, 0).v)
+	uint32_t to = field(pkt, 2, 5).v;
+	bool direct = m->mine && to == m->mine;
+	if (port != 1 || !payload.n || (!direct && (to != 0xffffffffu || field(pkt, 3, 0).v)))
 		return;
+	uint32_t thread = direct ? from : 0;
 	for (unsigned i = 0; i < m->messages; i++)
 		if (id && m->msg[i].from == from && m->msg[i].id == id)
 			return;
-	if (m->view == CHAT && !m->scroll) {
+	if (m->view == CHAT && !m->scroll && thread == m->thread) {
 		m->page = 0;
 		if (!m->pending)
 			m->note = 0;
 	}
-	add_message(from, id, false, payload);
+	add_message(thread, from, id, false, payload);
 }
 
 void read_radio(const uint8_t *buf, unsigned n)
@@ -169,12 +189,14 @@ void read_radio(const uint8_t *buf, unsigned n)
 		fail("NODE RESTARTED");
 }
 
-/* ToRadio.packet -> MeshPacket(to=broadcast, decoded=Data(TEXT_MESSAGE_APP, text)).
+/* ToRadio.packet -> MeshPacket(to=peer or broadcast, decoded=Data(TEXT_MESSAGE_APP, text)).
  * Channel zero is the protobuf default. Use a new ID even for repeated text. */
 unsigned write_text(uint8_t *out)
 {
 	unsigned n = m->entry.len;
-	uint8_t prefix[] = { 0x0a, (uint8_t)(16 + n), 0x15, 255, 255, 255, 255,
+	uint32_t to = m->thread ? m->thread : 0xffffffffu;
+	uint8_t prefix[] = { 0x0a, (uint8_t)(16 + n + (m->thread ? 2 : 0)), 0x15,
+	                     (uint8_t)to, (uint8_t)(to >> 8), (uint8_t)(to >> 16), (uint8_t)(to >> 24),
 	                     0x22, (uint8_t)(4 + n), 0x08, 1, 0x12, (uint8_t)n };
 	memcpy(out, prefix, sizeof prefix);
 	memcpy(out + sizeof prefix, m->edit, n);
@@ -184,5 +206,9 @@ unsigned write_text(uint8_t *out)
 	out[at++] = 0x35; /* MeshPacket.id, fixed32 */
 	for (unsigned i = 0; i < 4; i++)
 		out[at++] = (uint8_t)(m->packet_id >> (8*i));
+	if (m->thread) {
+		out[at++] = 0x50; /* MeshPacket.want_ack */
+		out[at++] = 1;
+	}
 	return at;
 }

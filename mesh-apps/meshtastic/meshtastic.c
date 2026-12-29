@@ -27,6 +27,46 @@ static void leave(void)
 	m = 0;
 }
 
+static unsigned text_limit(void)
+{
+	unsigned overhead = m->thread ? 23 : 21;
+	return m->mtu < overhead + TYPED ? m->mtu - overhead : TYPED;
+}
+
+static void open_chat(uint32_t id)
+{
+	if (m->thread != id)
+		m->edit[0] = 0; /* never move a draft to another recipient */
+	m->thread = id;
+	m->view = CHAT;
+	m->note = 0;
+	m->scroll = m->page = 0;
+}
+
+static void pick(View view)
+{
+	m->view = view;
+	m->cursor = 0;
+	if (view == LIST) {
+		m->choices = m->peers;
+		for (unsigned i = 0; i < m->peers; i++)
+			m->targets[i] = m->peer[i].id;
+		return;
+	}
+	m->choices = 1;
+	m->targets[0] = 0;
+	for (unsigned i = 0; i < m->messages; i++) {
+		uint32_t id = m->msg[(m->next + MESSAGES - 1 - i) % MESSAGES].thread;
+		unsigned j = 0;
+		while (j < m->choices && m->targets[j] != id)
+			j++;
+		if (j == m->choices)
+			m->targets[m->choices++] = id;
+		if (id == m->thread)
+			m->cursor = j;
+	}
+}
+
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (!m)
@@ -37,7 +77,7 @@ static AppsResult_t key(KEY_Code_t k)
 		if (result != TEXT_EDITING) {
 			m->view = CHAT;
 			if (result == TEXT_DONE && m->entry.len) {
-				if (m->entry.len + 21u > m->mtu)
+				if (m->entry.len > text_limit())
 					m->note = "SHORTEN FOR BLE";
 				else {
 					m->pending = true;
@@ -52,8 +92,6 @@ static AppsResult_t key(KEY_Code_t k)
 	if (k == KEY_ACT_EXIT) {
 		if (m->state != READY || m->view == CHAT)
 			return APPS_EXIT;
-		if (m->view != CHATS)
-			m->scroll = m->page = 0;
 		m->view = CHAT;
 		return APPS_STAY;
 	}
@@ -69,35 +107,34 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (m->state == FAILED) {
 		if (k == KEY_ACT_MENU || k == KEY_9)
 			scan();
-	} else if (m->state == READY && m->view == CHATS) {
-		/* Open the selected conversation at its latest message. EXIT
-		 * returns to the previous reading position instead. */
-		if (k == KEY_ACT_MENU) {
-			m->view = CHAT;
-			m->scroll = m->page = 0;
-		}
+	} else if (m->state == READY && m->pending) {
+		/* The recipient remains fixed until the write has completed. */
+		return APPS_STAY;
+	} else if (m->state == READY && (m->view == CHATS || m->view == LIST)) {
+		if (k == KEY_ACT_UP && m->cursor)
+			m->cursor--;
+		if (k == KEY_ACT_DOWN && m->cursor + 1 < m->choices)
+			m->cursor++;
+		if (k == KEY_ACT_MENU && m->cursor < m->choices)
+			open_chat(m->targets[m->cursor]);
 	} else if (m->state == READY && m->view == INFO) {
-		if (k == KEY_9 && !m->pending)
+		if (k == KEY_9)
 			scan();
-	} else if (m->state == READY && m->view == LIST) {
-		if (k == KEY_ACT_DOWN && m->scroll + 7 < m->peers)
-			m->scroll += 7;
-		if (k == KEY_ACT_UP && m->scroll)
-			m->scroll -= 7;
 	} else if (m->state == READY) {
-		if (!m->pending)
-			m->note = 0;
+		m->note = 0;
 		if (k == KEY_0) {
-			m->view = CHATS;
+			pick(CHATS);
 			return APPS_STAY;
 		}
-		if ((k == KEY_1 || k == KEY_ACT_MENU) && !m->pending) {
+		if (k == KEY_1 || k == KEY_ACT_MENU) {
 			m->view = WRITE;
 			TEXT_Start(&m->entry, m->edit, TYPED, TEXT_FREE);
 		} else if (k == KEY_2 || k == KEY_3) {
-			m->view = k == KEY_2 ? LIST : INFO;
-			m->scroll = m->page = 0;
-		} else if (k == KEY_ACT_UP && m->scroll + 1 < m->messages) {
+			if (k == KEY_2)
+				pick(LIST);
+			else
+				m->view = INFO;
+		} else if (k == KEY_ACT_UP && m->scroll + 1u < history(m->thread, 0, 0)) {
 			m->scroll++;
 			m->page = 0;
 		} else if (k == KEY_ACT_DOWN && m->scroll) {
@@ -155,17 +192,33 @@ static const char *channel_name(void)
 	return m->primary[0] ? m->primary : "PRIMARY";
 }
 
-/* One conversation today. Keep the picker separate from message history so
- * further channels and peer conversations can share one navigation key. */
+static unsigned unread(uint32_t id)
+{
+	unsigned n = 0;
+	for (unsigned i = 0; i < m->messages; i++)
+		if (m->msg[i].thread == id && m->msg[i].unread)
+			n++;
+	return n;
+}
+
 static void draw_chats(void)
 {
 	char b[32], fallback[10];
 	Clear("CHATS", "");
-	Put(Put(b, "> CH 0  "), channel_name());
-	Print(0, b, COLOR_RX);
-	Print(1, "  CHANNEL BROADCAST", COLOR_DIM);
-	if (m->messages) {
-		const Message *last = &m->msg[(m->next + MESSAGES - 1) % MESSAGES];
+	unsigned base = m->cursor / 5 * 5;
+	for (unsigned i = base; i < m->choices && i < base + 5; i++) {
+		uint32_t id = m->targets[i];
+		unsigned n = unread(id);
+		char *p = Put(b, i == m->cursor ? ">" : " ");
+		p = Put(p, id ? "DM " : "#0 ");
+		p = Put(p, id ? peer_name(id, fallback) : channel_name());
+		if (n)
+			PutInt(Put(p, " *"), n);
+		Print(i - base, b, i == m->cursor ? COLOR_RX : COLOR_TEXT);
+	}
+	Message *last;
+	history(m->targets[m->cursor], 0, &last);
+	if (last) {
 		Put(Put(b, "LATEST  "), last->own ? "ME" : peer_name(last->from, fallback));
 		Print(5, b, COLOR_INFO);
 		unsigned n = 0;
@@ -174,24 +227,34 @@ static void draw_chats(void)
 		message_lines(last->text, n, 12, 6, 2);
 	} else
 		Print(5, "No messages yet", COLOR_DIM);
-	Print(9, "MENU OPEN   EXIT BACK", COLOR_INFO);
+	Print(9, "UP/DN PICK  MENU OPEN", COLOR_INFO);
 }
 
 static void draw_chat(void)
 {
 	char b[32], who[10];
-	Clear("MESHTASTIC", "CH 0");
-	if (!m->messages) {
+	Message *msg;
+	unsigned total = history(m->thread, m->scroll, &msg);
+	Clear("MESHTASTIC", m->thread ? "DM" : "CH 0");
+	if (!msg && m->thread) {
+		Put(Put(b, "DM TO "), peer_name(m->thread, who));
+		Print(0, b, COLOR_INFO);
+		UI_FormatHex(Put(b, "!"), m->thread, 8);
+		Print(1, b, COLOR_DIM);
+		Print(4, "1 WRITE TO THIS PEER", COLOR_TEXT);
+	} else if (!msg) {
 		Print(0, "CONNECTED", COLOR_RX);
 		Print(2, "No broadcasts yet", COLOR_DIM);
 		Put(Put(b, "CH 0  "), channel_name());
 		Print(4, b, COLOR_INFO);
 		Print(5, "CHANNEL BROADCAST", COLOR_TEXT);
 	} else {
-		const Message *msg = &m->msg[(m->next + MESSAGES - 1 - m->scroll) % MESSAGES];
-		char *p = Put(b, msg->own ? "ME > NODE" : peer_name(msg->from, who));
-		p = PutInt(Put(p, "  "), m->messages - m->scroll);
-		PutInt(Put(p, "/"), m->messages);
+		msg->unread = false;
+		char *p = Put(b, msg->own ? (m->thread ? "TO " : "ME > NODE") : "");
+		if (!msg->own || m->thread)
+			p = Put(p, peer_name(m->thread ? m->thread : msg->from, who));
+		p = PutInt(Put(p, "  "), total - m->scroll);
+		PutInt(Put(p, "/"), total);
 		Print(0, b, msg->own ? COLOR_WARN : COLOR_INFO);
 		unsigned n = 0;
 		while (msg->text[n])
@@ -202,7 +265,10 @@ static void draw_chat(void)
 		Print(7, cut < n ? (at ? "4 FIRST HALF" : "4 MORE...") : "UP/DN HISTORY", COLOR_DIM);
 	}
 	Print(8, m->note ? m->note : "2 PEERS     3 NODE", m->note ? COLOR_WARN : COLOR_DIM);
-	Print(9, "0 CHATS     1 WRITE", COLOR_RX);
+	bool waiting = false;
+	for (unsigned i = 0; i < m->messages; i++)
+		waiting |= m->msg[i].unread;
+	Print(9, waiting ? "0 CHATS *   1 WRITE" : "0 CHATS     1 WRITE", waiting ? COLOR_WARN : COLOR_RX);
 }
 
 static void digits(char *p, unsigned n)
@@ -247,19 +313,27 @@ static void draw_peers(void)
 	char b[32], fallback[10];
 	Clear("PEERS", "UTC");
 	Print(0, "NAME       LAST HEARD", COLOR_DIM);
-	if (!m->peers)
+	if (!m->choices)
 		Print(2, "No peers yet", COLOR_DIM);
-	for (unsigned i = m->scroll; i < m->peers && i < m->scroll + 7u; i++) {
-		const Peer *peer = &m->peer[i];
-		char *p = Put(b, peer_name(peer->id, fallback));
+	unsigned base = m->cursor / 7 * 7;
+	for (unsigned i = base; i < m->choices && i < base + 7; i++) {
+		uint32_t id = m->targets[i], stamp = 0;
+		for (unsigned j = 0; j < m->peers; j++)
+			if (m->peer[j].id == id)
+				stamp = m->peer[j].heard;
+		b[0] = i == m->cursor ? '>' : ' ';
+		char *p = Put(b + 1, peer_name(id, fallback));
 		while (p < b + 10)
 			*p++ = ' ';
-		format_heard(p, peer->heard);
-		Print(1 + i - m->scroll, b, COLOR_TEXT);
+		format_heard(p, stamp);
+		Print(1 + i - base, b, i == m->cursor ? COLOR_RX : COLOR_TEXT);
 	}
-	PutInt(Put(b, "PEERS "), m->peers);
-	Print(8, b, COLOR_INFO);
-	Print(9, "UP/DN PAGE  EXIT BACK", COLOR_DIM);
+	if (m->choices) {
+		UI_FormatHex(Put(b, "!"), m->targets[m->cursor], 8);
+		PutInt(Put(PutInt(Put(b + 9, "  "), m->cursor + 1), "/"), m->choices);
+		Print(8, b, COLOR_INFO);
+	}
+	Print(9, "UP/DN PICK   MENU DM", COLOR_DIM);
 }
 
 static void draw(void)
@@ -304,10 +378,18 @@ static void draw(void)
 		draw_chats();
 	else if (m->view == WRITE) {
 		Clear("SEND", TEXT_ModeName(&m->entry));
-		Print(0, "BROADCAST CHANNEL 0", COLOR_WARN);
-		Print(1, channel_name(), COLOR_INFO);
+		if (m->thread) {
+			char fallback[10];
+			Put(Put(b, "DM TO "), peer_name(m->thread, fallback));
+			Print(0, b, COLOR_RX);
+			UI_FormatHex(Put(b, "!"), m->thread, 8);
+			Print(1, b, COLOR_INFO);
+		} else {
+			Print(0, "BROADCAST CHANNEL 0", COLOR_WARN);
+			Print(1, channel_name(), COLOR_INFO);
+		}
 		lines(m->edit, m->entry.len, true, 3, 3);
-		unsigned limit = m->mtu < 21 + TYPED ? m->mtu - 21 : TYPED;
+		unsigned limit = text_limit();
 		PutInt(Put(PutInt(b, m->entry.len), "/"), limit);
 		Print(6, b, m->entry.len > limit ? COLOR_WARN : COLOR_DIM);
 		Print(8, "* DELETE  # ABC/123", COLOR_DIM);
@@ -319,7 +401,7 @@ static void draw(void)
 		Print(2, m->mine ? b : "ID UNKNOWN", COLOR_TEXT);
 		PutInt(Put(b, "MTU "), m->mtu);
 		Print(3, b, COLOR_TEXT);
-		Print(5, "CHANNEL 0 BROADCAST", COLOR_DIM);
+		Print(5, "CH 0 + DIRECT TEXT", COLOR_DIM);
 		Print(8, "9 DISCONNECT & SCAN", COLOR_WARN);
 		Print(9, "EXIT BACK", COLOR_INFO);
 	} else if (m->view == LIST)
@@ -344,4 +426,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("MESHTASTIC", enter, key, tick, leave, "NO_PIN TEST NODE\nMENU CONNECT\n0 CHATS\n1 WRITE TO CH 0\n2 PEERS, UTC TIMES\n3 NODE, 9 DISCONNECT\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE\nME > NODE IS BLE ONLY");
+USER_APP("MESHTASTIC", enter, key, tick, leave, "NO_PIN TEST NODE\nMENU CONNECT\n0 CHATS\n1 WRITE IN CHAT\n2 PEERS, MENU FOR DM\n3 NODE, 9 DISCONNECT\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE\nME > NODE IS BLE ONLY");

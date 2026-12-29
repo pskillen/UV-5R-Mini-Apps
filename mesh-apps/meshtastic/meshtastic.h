@@ -14,8 +14,8 @@ typedef struct {
 	char name[10];
 } Peer;
 typedef struct {
-	uint32_t from, id;
-	bool own;
+	uint32_t from, id, thread; /* 0 for channel 0, full peer ID for a DM */
+	bool own, unread;
 	char text[BODY + 1];
 } Message;
 typedef enum { SCAN, CONNECT, DISCOVER, SYNC, READY, FAILED } State;
@@ -28,6 +28,8 @@ typedef struct {
 	bool dirty, active, connected, pending, drain;
 	uint8_t selected, nodes, peers, messages, scroll, next, signal, page;
 	uint32_t mine, nonce, packet_id, refresh, activity, progress, poll;
+	uint32_t thread, targets[PEERS]; /* freeze menu order while new packets arrive */
+	uint8_t cursor, choices;
 	Node node[NODES];
 	Peer peer[PEERS];
 	Message msg[MESSAGES];
@@ -52,6 +54,7 @@ void connect_node(void);
 void work(void);
 void stop_link(void);
 void fail(const char *reason);
+unsigned history(uint32_t thread, unsigned at, Message **out);
 void record_sent(void);
 void read_radio(const uint8_t *buf, unsigned n);
 unsigned write_text(uint8_t *out);

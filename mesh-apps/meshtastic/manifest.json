@@ -1,12 +1,12 @@
 {
   "name": "MESHTASTIC",
   "title": "Meshtastic",
-  "version": "0.2",
+  "version": "0.3",
   "category": "Bluetooth",
-  "description": "Connect to a nearby Meshtastic node, exchange primary channel broadcasts and see peers and last-heard times.",
+  "description": "Connect to a nearby Meshtastic node, send direct messages and channel 0 broadcasts and see peers and last-heard times.",
   "sources": ["meshtastic.c", "meshtastic.h", "protocol.c", "link.c"],
   "picture": "meshtastic.png",
   "needs": "BT_Raw",
   "system": "1.0.18",
-  "warning": "Experimental. NO_PIN lets nearby clients connect. Use a test node. All texts broadcast on channel 0."
+  "warning": "Experimental. NO_PIN lets nearby clients connect. Use a test node. Check DM or broadcast before sending."
 }

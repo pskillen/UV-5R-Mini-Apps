@@ -143,7 +143,7 @@ def run(exe):
     att(bytes.fromhex("1b0e0001000000"))
     att(bytes.fromhex("1b0e0002000000"))
     deliver(b"")
-    deliver(text(b"PRIVATE", dest=77))
+    deliver(text(b"FOR SOMEONE ELSE", dest=99, ident=500))
     deliver(text(b"OTHER CHANNEL", channel=1))
     deliver(text(b"TELEMETRY", port=67))
     deliver(b"\x12\xff\xff\xff")
@@ -216,6 +216,47 @@ def run(exe):
     key("0")
     key("MENU")
     assert cmd("V") == ["view 0 0 Trail Crew"]
+    # Inbox uses the local node ID, not just "anything other than broadcast".
+    att(bytes.fromhex("1b0e0004000000"))
+    deliver(text(b"Are you nearby?", dest=77, ident=700))
+    deliver(text(b"Not ours", dest=78, ident=701))
+    deliver(b"")
+    assert cmd("D") == ["thread 0 11 19"]
+    key("0")
+    screen("chats")
+    key("DOWN")
+    key("MENU")
+    assert cmd("D") == ["thread 42 1 Are you nearby?"]
+    screen("direct")
+    key("2")
+    # Move a different peer to the top after opening the menu.
+    att(bytes.fromhex("1b0e0005000000"))
+    deliver(blob(4, number(1, 900) + fixed(5, 1725024000)))
+    deliver(b"")
+    key("MENU")
+    assert cmd("D") == ["thread 42 1 Are you nearby?"]
+    key("1")
+    for k in "999337777":
+        key(k)
+    screen("dmwrite")
+    # A broadcast arrives during composition. A second one is still being read
+    # at send time. Changing chats before the write response must be blocked.
+    att(bytes.fromhex("1b0e0006000000"))
+    deliver(text(b"New broadcast", ident=702))
+    key("MENU")
+    key("0")
+    key("MENU")
+    deliver(b"")
+    dm_id = int.from_bytes(frames[0][-6:-2], "little")
+    expect(bytes.fromhex("121700") + blob(1, fixed(2, 42)
+           + blob(4, number(1, 1) + blob(2, b"YES")) + fixed(6, dm_id) + number(10, 1)))
+    att(b"\x13")
+    deliver(b"")
+    assert cmd("D") == ["thread 42 2 YES"]
+    key("0")
+    key("UP")
+    key("MENU")
+    assert cmd("D") == ["thread 0 10 New broadcast"]
     key("3")
     screen("node")
     assert "disc 1 19" in cmd("K 9")
@@ -262,7 +303,7 @@ def run(exe):
     assert not frames and not raw
     proc.stdin.close()
     assert "left 0 0" in proc.stdout.read() and proc.wait() == 0
-    print("PASS: scan, GATT discovery, sync, fragmented reads/writes, broadcast filters, keypad, history, peers, retry, PIN refusal, disconnect, timeout and cleanup")
+    print("PASS: scan, GATT discovery, sync, fragmented reads/writes, broadcasts, peer selection, DM isolation and replies, keypad, history, peers, retry, PIN refusal, disconnect, timeout and cleanup")
 
 
 if __name__ == "__main__":

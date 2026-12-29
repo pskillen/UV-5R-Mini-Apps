@@ -11,6 +11,11 @@ void inside(char what, const char *arg)
 	(void)arg;
 	if (what == 'R' && rep_n)
 		rep[rep_n - 1].rssi = -53; /* the controller harness omits RSSI */
+	if (what == 'D') {
+		Message *msg;
+		unsigned count = history(m->thread, m->scroll, &msg);
+		printf("thread %u %u %s\n", m->thread, count, msg ? msg->text : "-");
+	}
 	if (what == 'V')
 		printf("view %d %u %s\n", m->view, m->scroll, m->primary);
 	if (what != '?')
