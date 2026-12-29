@@ -138,6 +138,17 @@ static bool parse(void)
 	return false;
 }
 
+bool direct_line(const char *line)
+{
+ unsigned n = 0;
+ while (line[n] && n < sizeof m->rx - 1) { m->rx[n] = line[n]; n++; }
+ if (line[n]) return false;
+ m->rx[n] = 0; m->used = n;
+ bool ok = parse();
+ m->used = 0; m->dirty = true;
+ return ok;
+}
+
 static void fail(const char *why)
 {
 	if (m->view == WRITE)
@@ -158,6 +169,8 @@ static bool send_line(char *b, unsigned n)
 
 void work(void)
 {
+	if (m->direct) { direct_work(); return; }
+	if (m->state == CHOOSE) return;
 	bool big;
 	if (m->state == FAILED)
 		return;

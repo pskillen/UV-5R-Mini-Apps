@@ -16,11 +16,13 @@ static void enter(void)
 	memset(m, 0, sizeof *m);
 	BTPAIR_Enter();
 	BT_Init(receive);
+	if (BLE_Central()) m->state = CHOOSE;
 }
 
 static void leave(void)
 {
 	TEXT_End();
+	if (m && m->direct) direct_stop();
 	BTPAIR_Leave();
 	BT_Init(0);
 	if (m)
@@ -74,6 +76,38 @@ static AppsResult_t key(KEY_Code_t k)
 	if (!m)
 		return APPS_EXIT;
 	m->dirty = true;
+ if (m->state == CHOOSE) {
+  if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) m->selected ^= 1;
+  if (k == KEY_ACT_EXIT) return APPS_EXIT;
+  if (k == KEY_ACT_MENU) {
+   if (!m->selected) { BT_Init(0); BTPAIR_Leave(); direct_scan(); }
+   else m->state = WAIT;
+  }
+  return APPS_STAY;
+ }
+ if (m->direct && m->state == PAIR) {
+  if (k == KEY_ACT_EXIT) { direct_fail("PAIR CANCELLED"); return APPS_STAY; }
+  const BleCentralFeature_t *api = BLE_Central();
+  if (!api || api->status(m->handle) != BLE_CENTRAL_PIN) return APPS_STAY;
+  int digit = KEY_Digit(k);
+  if (digit >= 0 && m->pin_len < 6) m->pin[m->pin_len++] = (char)('0' + digit);
+  else if (k == KEY_STAR && m->pin_len) m->pin[--m->pin_len] = 0;
+  else if (k == KEY_ACT_MENU && m->pin_len == 6) {
+   uint32_t pin = 0; for (unsigned i = 0; i < 6; i++) pin = pin * 10 + (unsigned)(m->pin[i] - '0');
+   memset(m->pin, 0, sizeof m->pin); m->pin_len = 0;
+   if (!api->pair(m->handle, pin)) direct_fail("PAIR FAILED");
+  }
+  return APPS_STAY;
+ }
+ if (m->direct && m->state == SCAN) {
+  if (k == KEY_ACT_EXIT) return APPS_EXIT;
+  if (k == KEY_ACT_UP && m->selected) m->selected--;
+  if (k == KEY_ACT_DOWN && m->selected + 1 < m->nodes) m->selected++;
+  if (k == KEY_ACT_MENU && m->nodes) direct_connect();
+  if (k == KEY_9) direct_scan();
+  return APPS_STAY;
+ }
+ if (m->direct && m->state == FAILED && (k == KEY_ACT_MENU || k == KEY_9)) { direct_scan(); return APPS_STAY; }
 	if (m->state == READY && m->view == WRITE) {
 		TextResult_t result = TEXT_Key(&m->entry, k, gAppsUptimeMs);
 		if (result != TEXT_EDITING) {
@@ -313,11 +347,38 @@ static void draw_peers(void)
 static void draw(void)
 {
 	char b[32];
-	if (m->state == FAILED) {
+	if (m->state == CHOOSE) {
+  Clear("MESHCORE", "LINK");
+  Print(1, m->selected ? "  DIRECT BLE" : "> DIRECT BLE", m->selected ? COLOR_DIM : COLOR_RX);
+  Print(2, m->selected ? "> PC BRIDGE" : "  PC BRIDGE", m->selected ? COLOR_RX : COLOR_DIM);
+  Print(5, "Direct needs node PIN", COLOR_TEXT);
+  Print(9, "UP/DN PICK MENU OPEN", COLOR_INFO);
+ } else if (m->direct && m->state == SCAN) {
+  Clear("MESHCORE", "SCAN");
+  if (!m->nodes) Print(2, "Searching for node...", COLOR_DIM);
+  for (unsigned i = 0; i < m->nodes && i < 6; i++) {
+   b[0] = i == m->selected ? '>' : ' '; Put(b+1, m->device[i].name);
+   Print(i+1, b, i == m->selected ? COLOR_RX : COLOR_TEXT);
+  }
+  Print(9, "MENU CONNECT 9 RESCAN", COLOR_INFO);
+ } else if (m->direct && m->state == PAIR) {
+  Clear("MESHCORE", "PAIR");
+  const BleCentralFeature_t *api = BLE_Central();
+  if (api && api->status(m->handle) == BLE_CENTRAL_PIN) {
+   Print(1, "Enter node PIN", COLOR_INFO);
+   for (unsigned i = 0; i < 6; i++) b[i] = i < m->pin_len ? '*' : '_';
+   b[6] = 0;
+   Print(3, b, COLOR_RX);
+   Print(7, "* DELETE", COLOR_DIM); Print(9, "MENU OK EXIT CANCEL", COLOR_INFO);
+  } else Print(3, "Pairing...", COLOR_TEXT);
+ } else if (m->direct && (m->state == CONNECT || m->state == DISCOVER || m->state == WAIT)) {
+  Clear("MESHCORE", "BLE"); Print(3, m->state == CONNECT ? "Connecting..." : "Connecting to node...", COLOR_TEXT);
+  Print(9, "EXIT CLOSE", COLOR_INFO);
+ } else if (m->state == FAILED) {
 		Clear("MESHCORE", "OFF");
 		Print(2, m->note, COLOR_WARN);
-		Print(5, "Reopen app and", COLOR_TEXT);
-		Print(6, "restart bridge.py", COLOR_TEXT);
+		Print(5, m->direct ? "MENU RESCAN" : "Reopen app and", COLOR_TEXT);
+		if (!m->direct) Print(6, "restart bridge.py", COLOR_TEXT);
 		Print(9, "EXIT CLOSE", COLOR_INFO);
 	} else if (m->state == WAIT) {
 		Clear("MESHCORE", "PC");
@@ -329,14 +390,18 @@ static void draw(void)
 			Print(7, m->pair, COLOR_WARN);
 		Print(9, "EXIT CLOSE", COLOR_INFO);
 	} else if (m->state == SYNC || m->state == CONFIRM) {
-		Clear("MESHCORE", "PC");
+		Clear("MESHCORE", m->direct ? "BLE" : "PC");
 		Print(0, m->node, COLOR_RX);
 		Print(1, m->mine, COLOR_DIM);
 		PutInt(Put(b, "CONTACTS "), m->peers);
 		Print(3, b, COLOR_TEXT);
 		if (m->state == SYNC)
 			Print(5, "Loading contacts...", COLOR_DIM);
-		else {
+		else if (m->direct && m->mtu < 179) {
+			Print(5, "MTU TOO SMALL", COLOR_WARN);
+			Print(6, "Inbox not read", COLOR_TEXT);
+			Print(9, "EXIT STOP", COLOR_INFO);
+		} else {
 			Print(5, "Reading clears node", COLOR_WARN);
 			Print(6, "inbox. Last 24 kept", COLOR_WARN);
 			Print(7, "until app closes.", COLOR_WARN);
@@ -358,10 +423,10 @@ static void draw(void)
 		Print(8, "* DELETE  # ABC/123", COLOR_DIM);
 		Print(9, "MENU SEND EXIT CANCEL", COLOR_RX);
 	} else if (m->view == INFO) {
-		Clear("NODE", "PC");
+		Clear("NODE", m->direct ? "BLE" : "PC");
 		Print(0, m->node, COLOR_RX);
 		Print(1, m->mine, COLOR_INFO);
-		Print(3, "VIA BLUETOOTH BRIDGE", COLOR_TEXT);
+		Print(3, m->direct ? "DIRECT BLUETOOTH" : "VIA BLUETOOTH BRIDGE", COLOR_TEXT);
 		PutInt(Put(b, "PEERS "), m->peers);
 		Print(5, b, COLOR_INFO);
 		Print(9, "EXIT BACK", COLOR_INFO);
@@ -384,4 +449,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP("MESHCORE", enter, key, tick, leave, "PC BRIDGE REQUIRED\nPAIR PC IN OPEN BT\nMENU READ INBOX\n0 CHATS\n1 WRITE IN CHAT\n2 PEERS, MENU FOR DM\n3 NODE\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE");
+USER_APP("MESHCORE", enter, key, tick, leave, "DIRECT BLE OR PC\nENTER NODE PIN\nMENU READ INBOX\n0 CHATS\n1 WRITE IN CHAT\n2 PEERS, MENU FOR DM\n3 NODE\nUP/DN HISTORY\n4 LONG TEXT\nEXIT BACK OR CLOSE");

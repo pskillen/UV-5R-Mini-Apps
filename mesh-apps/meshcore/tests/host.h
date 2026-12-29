@@ -1,6 +1,8 @@
 /* Test shim for the upstream controller and LCD harness. */
 #include "../meshcore.c"
 #include "../link.c"
+#include "../native_protocol.c"
+#include "../direct.c"
 
 static BT_ReceiveHandler_t rx;
 static bool connected = true;
@@ -24,8 +26,19 @@ bool BTPAIR_Tick(char *line, bool *big)
 	return false;
 }
 
+#ifdef DIRECT_TEST
+extern int mock_status;
+extern unsigned submitted;
+#endif
 void inside(char what, const char *p)
 {
+#ifdef DIRECT_TEST
+ if (what == 'F') { mock_status = atoi(p); printf("mock %d %u\n", mock_status, submitted); }
+ if (what == 'Q') printf("direct %d %d %d %u %u %u %s\n", m->state, m->request, m->command, m->peers, m->messages, m->pending, m->note ? m->note : "-");
+ if (what == 'N') printf("scan %u %s\n", m->nodes, m->nodes ? m->device[0].name : "-");
+ if (what == 'Y') for (unsigned i = 0; i < m->messages; i++) printf("message %s\n", m->msg[i].text);
+ if (what == 'Z') printf("pin %u %u %u\n", m->pin_len, (unsigned)m->pin[0], (unsigned)m->pin[5]);
+#endif
 	if (what == 'L') {
 		uint8_t chunk[20];
 		unsigned n = 0, v;

@@ -8,7 +8,13 @@ https://github.com/pskillen/UV-5R-Mini-Apps/tree/mesh-clients/mesh-apps
 
 Connect the Mini, choose the app and confirm installation on the radio. Use a Bluetooth-enabled Open UV-5R Mini system, version 1.0.18 or newer. These apps are experimental and have only been tested in simulation.
 
-- [MESHCORE](meshcore) uses a [local Bluetooth bridge](meshcore/bridge.py) on a computer paired to both the Mini and a MeshCore companion. Read the [inbox warning and setup instructions](meshcore/README.md) first.
-- [MESHTASTIC](meshtastic) connects to a Meshtastic test node set to NO_PIN. Restore PIN protection after testing.
+**Installing an app does not add Bluetooth pairing to the system.** Both clients can use a six-digit passkey on an experimental Open build with BLE central pairing enabled. Enter the configured PIN for a screenless node or the current code on a node with a display. Each new connection requires the PIN again.
+
+| App | With central pairing | Earlier Bluetooth builds |
+| --- | --- | --- |
+| [MESHCORE](meshcore) | Select DIRECT BLE or PC BRIDGE | [PC bridge](meshcore/bridge.py) |
+| [MESHTASTIC](meshtastic) | Select PIN or NO_PIN | NO_PIN on a test node |
+
+**MeshCore removes fetched messages from the companion inbox.** Read important messages on your phone first. You can check the node identity and contact count and press EXIT before reading the inbox. See [MeshCore setup](meshcore/README.md).
 
 Based on [UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps). See the [licence](../LICENSE.md).

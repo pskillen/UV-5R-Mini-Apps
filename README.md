@@ -32,8 +32,8 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [M17](m17) | M17 calls with voice (Codec 2); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
-| [MESHCORE](mesh-apps/meshcore) | **Experimental.** Send and receive channel and direct texts via a computer paired to the Mini and a MeshCore companion. | Bluetooth |
-| [MESHTASTIC](mesh-apps/meshtastic) | **Experimental.** Send and receive DMs and channel 0 broadcasts through a Meshtastic test node using NO_PIN. View peers and last-heard times. | Bluetooth |
+| [MESHCORE](mesh-apps/meshcore) | **Experimental.** Send and receive channel and direct texts through a MeshCore companion over direct BLE with central pairing firmware, or through the PC bridge. | Bluetooth |
+| [MESHTASTIC](mesh-apps/meshtastic) | **Experimental.** Send and receive DMs and channel 0 broadcasts through a Meshtastic node. Fixed or random PINs need central pairing firmware. NO_PIN remains available. View peers and last-heard times. | Bluetooth |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
