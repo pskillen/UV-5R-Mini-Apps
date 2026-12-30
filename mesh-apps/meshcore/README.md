@@ -1,4 +1,4 @@
-# MESHCORE 0.2
+# MESHCORE 0.3
 
 Use your Mini's keypad and screen with a MeshCore Companion Bluetooth node. Connect directly on a system with the optional BLE central pairing feature, or use [bridge.py](bridge.py) on a computer. The bridge can see messages; use a trusted computer. Neither path sends settings commands.
 
@@ -11,9 +11,13 @@ Use your Mini's keypad and screen with a MeshCore Companion Bluetooth node. Conn
 1. Install MESHCORE on a Bluetooth-enabled Open build that includes the BLE central pairing feature. Direct pairing is experimental and needs hardware validation; older builds open the PC bridge screen instead.
 2. Run Companion Bluetooth on the T1000-E and disconnect any phone or other client. Open MESHCORE, select **DIRECT BLE**, then select the advertised companion with UP/DOWN and MENU.
 3. When prompted, enter the node's six-digit PIN, including leading zeros. **\*** deletes a digit, **MENU** submits and **EXIT** cancels. The PIN is kept only for this session and is cleared on submission or exit. The app requires a secure link before accessing the node.
-4. Check the node and contact count. **EXIT** stops without reading the inbox; **MENU** drains it and opens channel 0. Disconnect and reopen the app to reconnect. The node's clock supplies outgoing message timestamps.
+4. Check the node and contact count. **EXIT** stops without reading the inbox; **MENU** drains it and opens channel 0. The node's clock supplies outgoing message timestamps.
 
-If pairing fails, check the PIN and disconnect other clients. If the app reports an unsupported system, use the PC bridge or update to a build with central pairing. Direct BLE requires an MTU of at least 150 for contact sync and 179 to read the inbox. The higher threshold accommodates a full 176-byte companion frame in one notification and avoids dequeuing messages that could be fragmented ambiguously. When a notification fills the negotiated MTU, the app waits up to 200 ms for a continuation before processing it, except for fixed-length contact records. Nordic UART carries no frame lengths, so unusually delayed or interleaved fragments cannot always be distinguished from separate messages. This path has only been tested with a simulated controller and companion, not a T1000-E.
+Once you approve the inbox, the Mini listens for message alerts. **9** in a chat checks the inbox manually. If the node acknowledges the Bluetooth write but the reply is late, **INBOX LATE** keeps the session open. A delayed message can still arrive.
+
+If the link drops, note the error and any **HCI** code. **MENU** retries the same device and keeps up to 24 messages if the node reports the same full public key. Confirm the inbox again to continue. **9** on the error screen starts a fresh scan and clears history. This firmware forgets pairing keys on disconnect, so reconnecting requires the current PIN. The Mini never automatically resends an unconfirmed text.
+
+If pairing fails, check the PIN and disconnect other clients. If the app reports an unsupported system, use the PC bridge or update to a build with central pairing. Direct BLE requires an MTU of at least 150 for contact sync and 179 to read the inbox. The higher threshold accommodates a full 176-byte companion frame in one notification and avoids dequeuing messages that could be fragmented ambiguously. When a notification fills the negotiated MTU, the app waits up to 200 ms for a continuation before processing it, except for fixed-length contact records. Nordic UART carries no frame lengths, so unusually delayed or interleaved fragments cannot always be distinguished from separate messages. PIN entry has worked on a Mini with a T1000-E. Reconnection and long sessions still need hardware testing.
 
 ## PC bridge
 
@@ -39,6 +43,7 @@ If a connection fails, close the app, stop the bridge with Ctrl-C, disconnect ot
 | **1** or **MENU** | Write up to 60 printable characters to the open conversation. Check the channel number or all 12 hex digits of the recipient. Tap number keys for letters, **#** for digits, **\*** to delete. MENU sends. |
 | **2** | Browse contacts. Times show last advertised DD/MM HH:MM UTC. Choose a peer with UP/DOWN and MENU, then press **1** to write. |
 | **3** | Check the attached node and key prefix. |
+| **9** | In a direct BLE chat, check the inbox. On the error screen, clear history and scan again. |
 | **UP/DOWN**, **4** | Browse history and switch halves of a long message. |
 | **EXIT** | Cancel, go back or close the app from a chat. Stop the bridge with Ctrl-C. |
 

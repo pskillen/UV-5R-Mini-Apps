@@ -456,7 +456,10 @@ void work(void)
 				fail("PAIR FAILED");
 				return;
 			} else {
-				m->dirty = true;
+				if (m->pin_prompt != (status == BLE_CENTRAL_PIN)) {
+					m->pin_prompt = status == BLE_CENTRAL_PIN;
+					m->dirty = true;
+				}
 				if (gAppsUptimeMs - m->activity > 60000u) {
 					fail("PAIR TIMEOUT");
 					return;

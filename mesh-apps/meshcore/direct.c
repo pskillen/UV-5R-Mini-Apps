@@ -81,9 +81,15 @@ static bool event(const uint8_t *p, uint16_t n)
 			enqueue(REJECT, 0, p, 0);
 		else if (n >= 14)
 			enqueue(UP, le(p + 4), p + 6, 8);
-	} else if (n >= 6 && p[0] == 5)
-		enqueue(DOWN, le(p + 3), p, 0);
-	else if (n >= 3 && p[0] == 0x13) {
+	} else if (n == 6 && p[0] == 5 && !p[2]) {
+		/* Open resets security before forwarding the disconnect event.
+		 * Preserve the reason before checking security or reading more ACL. */
+		Mesh *w = gBtRaw.own;
+		if (w->connected && w->handle == le(p + 3))
+			w->down_reason = p[5] ? p[5] : 0xff;
+		else
+			enqueue(DOWN, le(p + 3), p, 0);
+	} else if (n >= 3 && p[0] == 0x13) {
 		for (unsigned i = 0; i < p[2] && i * 4 + 7 <= n; i++)
 			enqueue(CREDIT, le(p + 3 + 4*i), p + 5 + 4*i, 2);
 	} else
@@ -130,10 +136,10 @@ void direct_fail(const char *reason)
 	m->dirty = true;
 }
 
-void direct_scan(void)
+static void begin(const Node *retry)
 {
 	direct_stop();
-	memset(m, 0, sizeof *m);
+	memset(m, 0, retry ? __builtin_offsetof(Mesh, node_key) : sizeof *m);
 	m->direct = true;
 	m->state = SCAN;
 	m->dirty = true;
@@ -148,14 +154,29 @@ void direct_scan(void)
 	gBtRaw.acl = acl;
 	gBtRaw.evt = event;
 	m->active = true;
-	if (!BT_Raw(true) || !BT_LeScanStart(true))
+	if (!BT_Raw(true) || (!retry && !BT_LeScanStart(true)))
 		direct_fail("SCAN FAILED");
+	else if (retry) {
+		m->device[0] = *retry;
+		m->nodes = 1;
+	}
+}
+
+void direct_scan(void)
+{
+	begin(0);
 }
 
 void direct_connect(void)
 {
 	static const uint8_t how[6] = { 36, 0, 0, 0, 0x90, 1 }; /* 45 ms, 4 s */
-	BT_LeScanStop();
+	if (m->state == FAILED) {
+		Node retry = m->device[m->selected];
+		begin(&retry);
+		if (!m->active)
+			return;
+	} else
+		BT_LeScanStop();
 	m->state = CONNECT;
 	m->activity = gAppsUptimeMs;
 	m->dirty = true;
@@ -243,8 +264,25 @@ static void notification(const uint8_t *p, unsigned n)
 {
  if (!n) return;
  if (p[0] >= 0x80) { if (p[0] == 0x83) m->wake = true; return; }
+ /* Inbox replies have distinct opcodes but no request IDs. A late empty
+  * reply can arrive before a manual retry's message or vice versa. Keep
+  * accounting for every read, even when a send is now in progress. */
+ if (m->inbox_due && (p[0] == 7 || p[0] == 8 || p[0] == 10 || p[0] == 16 || p[0] == 17 || p[0] == 27)) {
+  char line[251];
+  if (mc_message(p, n, line) && !direct_line(line)) { direct_fail("BAD MESSAGE"); return; }
+  m->inbox_due--;
+  if (m->command == 10) m->command_reply = true;
+  if (m->inbox_late) { m->inbox_late = false; m->dirty = true; }
+  if (p[0] != 10) m->wake = true;
+  return;
+ }
  if (!m->command || m->command_reply) return;
  if (m->command == 1 && p[0] == 5 && n >= 58) {
+  if (!same(m->node_key, p + 4, 32)) {
+   memset(m->msg, 0, sizeof m->msg);
+   m->messages = m->next = 0;
+   memcpy(m->node_key, p + 4, 32);
+  }
   static const char digits[] = "0123456789ABCDEF"; char line[35]; line[0] = 'N';
   for (unsigned i = 0; i < 6; i++) { line[1+i*2] = digits[p[4+i] >> 4]; line[2+i*2] = digits[p[4+i] & 15]; }
   unsigned i = 0; while (i < 21 && 58+i < n && p[58+i]) { line[13+i] = p[58+i] >= 32 && p[58+i] <= 126 ? p[58+i] : '?'; i++; }
@@ -261,12 +299,6 @@ static void notification(const uint8_t *p, unsigned n)
   m->clock = (uint32_t)p[1] | (uint32_t)p[2]<<8 | (uint32_t)p[3]<<16 | (uint32_t)p[4]<<24;
   m->clock_at = gAppsUptimeMs; m->command_reply = true;
   if (!direct_line("R")) direct_fail("BAD SYNC");
- } else if (m->command == 10 && (p[0] == 7 || p[0] == 8 || p[0] == 10 || p[0] == 16 || p[0] == 17 || p[0] == 27)) {
-  char line[251];
-  if (mc_message(p, n, line) && !direct_line(line)) { direct_fail("BAD MESSAGE"); return; }
-  m->command_reply = true;
-  if (p[0] != 10) m->next_command = 10;
-  else m->poll = gAppsUptimeMs + 5000u;
  } else if ((m->command == 2 || m->command == 3) && (p[0] == 1 || (m->command == 2 ? p[0] == 6 : p[0] == 0))) {
   if (!direct_line(p[0] == 1 ? "E" : "S")) { direct_fail("BAD SEND"); return; }
   m->command_reply = true; m->next_command = 10;
@@ -376,13 +408,21 @@ void direct_work(void)
 {
  if (!m->active) return;
  if (m->connected) {
+  if (m->down_reason) {
+   m->connected = false;
+   direct_fail(m->down_reason == 8 ? "LINK TIMEOUT" : "LINK LOST");
+   return;
+  }
   const BleCentralFeature_t *api = BLE_Central(); int status = api ? api->status(m->handle) : BLE_CENTRAL_UNSUPPORTED;
   if (m->state == PAIR) {
    if (status == BLE_CENTRAL_SECURE) {
     memset(m->pin, 0, sizeof m->pin); m->pin_len = 0; m->state = DISCOVER; m->dirty = true; request(EXCHANGE);
    } else if (status == BLE_CENTRAL_FAILED || status == BLE_CENTRAL_UNSUPPORTED || status == BLE_CENTRAL_IDLE) { direct_fail("PAIR FAILED"); return; }
    else if (gAppsUptimeMs - m->activity > 60000u) { direct_fail("PAIR TIMEOUT"); return; }
-   else m->dirty = true;
+   else if (m->pin_prompt != (status == BLE_CENTRAL_PIN)) {
+    m->pin_prompt = status == BLE_CENTRAL_PIN;
+    m->dirty = true;
+   }
   } else if (status != BLE_CENTRAL_SECURE) { direct_fail("SECURITY LOST"); return; }
  }
  if (m->ble_overflow) { direct_fail("BLE OVERFLOW"); return; }
@@ -394,8 +434,13 @@ void direct_work(void)
   if (!m->active) return;
  }
  if (m->state == SCAN) { BT_LeReport_t r; while (BT_LePoll(&r)) report(&r); return; }
- if ((m->state == CONNECT || m->request != IDLE) && gAppsUptimeMs - m->activity > 10000u) { direct_fail(m->pending ? "SEND UNKNOWN" : "BLE TIMEOUT"); return; }
- if (m->command && !m->command_reply && gAppsUptimeMs - m->command_at > 15000u) { direct_fail(m->pending ? "SEND UNKNOWN" : "NODE TIMEOUT"); return; }
+ if ((m->state == CONNECT || m->request != IDLE) && gAppsUptimeMs - m->activity > 10000u) { direct_fail(m->state == CONNECT ? "CONNECT TIMEOUT" : m->command == 10 ? "INBOX WRITE TIMEOUT" : "GATT TIMEOUT"); return; }
+ if (m->command && !m->command_reply && gAppsUptimeMs - m->command_at > 15000u) {
+  if (m->command != 10 || m->request != IDLE) { direct_fail("NODE TIMEOUT"); return; }
+  /* A missing companion notification after a successful ATT write does
+   * not imply link loss. Never blindly repeat a destructive inbox read. */
+  m->command = 0; m->inbox_late = true; m->dirty = true;
+ }
  pump();
  if (m->signal && m->txsent == m->txlen && m->credits < 4) {
   uint8_t reply[] = {0,0,10,0, 6,0,5,0, 0x13,m->signal,2,0,1,0}; put16(reply,m->handle);
@@ -412,8 +457,10 @@ void direct_work(void)
  if (m->state == READY && m->pending && m->start && !m->command && !m->next_command) {
   m->start = false; m->next_command = m->thread >= DIRECT ? 2 : 3;
  }
- if (m->state == READY && !m->pending && !m->command && !m->next_command && (m->wake || (int32_t)(gAppsUptimeMs-m->poll) >= 0)) { m->wake = false; m->next_command = 10; }
+ if (m->state == READY && !m->pending && !m->command && !m->next_command && m->wake) m->next_command = 10;
  if (!m->notify_len && m->request == IDLE && !m->command && m->next_command) {
-  m->command = m->next_command; m->next_command = 0; request(COMMAND);
+  m->command = m->next_command; m->next_command = 0;
+  if (m->command == 10) { m->wake = false; m->inbox_due++; }
+  request(COMMAND);
  }
 }

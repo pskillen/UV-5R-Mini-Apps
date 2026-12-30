@@ -71,7 +71,8 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	if (!m)
 		return APPS_EXIT;
-	m->dirty = true;
+	if (m->state != PAIR)
+		m->dirty = true;
 	if (m->state == READY && m->view == WRITE) {
 		TextResult_t result = TEXT_Key(&m->entry, k, gAppsUptimeMs);
 		if (result != TEXT_EDITING) {
@@ -100,8 +101,10 @@ static AppsResult_t key(KEY_Code_t k)
 		int digit = KEY_Digit(k);
 		if (digit >= 0 && m->pin_len < 6) {
 			m->pin[m->pin_len++] = (char)('0' + digit);
+			m->mask_dirty = true;
 		} else if (k == KEY_STAR && m->pin_len) {
 			m->pin[--m->pin_len] = 0;
+			m->mask_dirty = true;
 		} else if (k == KEY_ACT_MENU && m->pin_len == 6) {
 			uint32_t pin = 0;
 			for (unsigned i = 0; i < 6; i++)
@@ -374,6 +377,15 @@ static void draw_peers(void)
 	Print(9, "UP/DN PICK   MENU DM", COLOR_DIM);
 }
 
+static void draw_pin(void)
+{
+	char masked[7];
+	for (unsigned i = 0; i < 6; i++)
+		masked[i] = i < m->pin_len ? '*' : '_';
+	masked[6] = 0;
+	Print(3, masked, COLOR_TEXT);
+}
+
 static void draw(void)
 {
 	char b[32];
@@ -414,13 +426,9 @@ static void draw(void)
 		Print(9, "UP/DN  MENU  EXIT", COLOR_INFO);
 	} else if (m->state == PAIR) {
 		Clear("BLUETOOTH", "PAIR");
-		const BleCentralFeature_t *api = BLE_Central();
-		if (api && api->status(m->handle) == BLE_CENTRAL_PIN) {
+		if (m->pin_prompt) {
 			Print(1, "Enter node PIN", COLOR_INFO);
-			char masked[7];
-			for (unsigned i = 0; i < 6; i++) masked[i] = i < m->pin_len ? '*' : '_';
-			masked[6] = 0;
-			Print(3, masked, COLOR_TEXT);
+			draw_pin();
 			Print(7, "* DELETE", COLOR_DIM);
 			Print(9, "MENU OK  EXIT CANCEL", COLOR_INFO);
 		} else {
@@ -482,7 +490,9 @@ static AppsResult_t tick(bool full)
 		draw();
 		m->refresh = gAppsUptimeMs;
 		m->dirty = false;
-	}
+	} else if (m->state == PAIR && m->pin_prompt && m->mask_dirty)
+		draw_pin();
+	m->mask_dirty = false;
 	return APPS_STAY;
 }
 

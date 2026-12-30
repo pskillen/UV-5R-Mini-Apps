@@ -39,6 +39,8 @@ static void add(unsigned thread, const char *text, bool own)
 	if (m->scroll && m->thread == thread)
 		m->scroll++;
 	msg->thread = thread;
+	if (thread >= DIRECT)
+		memcpy(msg->prefix, m->peer[thread - DIRECT].prefix, 13);
 	msg->own = own;
 	msg->unread = !own;
 	Put(msg->text, text);
@@ -78,6 +80,17 @@ static unsigned contact(const char *s)
 	return m->peers;
 }
 
+static unsigned sender(const char *s)
+{
+	unsigned i = contact(s);
+	if (i == m->peers && i < PEERS + MESSAGES) {
+		Peer *p = &m->peer[m->peers++];
+		memcpy(p->prefix, s, 12);
+		memcpy(p->name, s, 9); /* read only until listed by the node */
+	}
+	return i;
+}
+
 /* bridge.py sends only printable ASCII. IDs are six bytes in wire order. */
 static bool parse(void)
 {
@@ -102,6 +115,11 @@ static bool parse(void)
 		return true;
 	}
 	if (n == 1 && kind == 'R' && m->state == SYNC) {
+		/* Contacts may be in a different order after a retry. At most
+		 * MESSAGES extra read-only slots are needed for missing contacts. */
+		for (unsigned i = 0; i < m->messages; i++)
+			if (m->msg[i].thread >= DIRECT)
+				m->msg[i].thread = DIRECT + sender(m->msg[i].prefix);
 		m->state = CONFIRM;
 		return true;
 	}
@@ -124,14 +142,9 @@ static bool parse(void)
 		return true;
 	}
 	if (kind == 'D' && n > 13 && n <= BODY + 13 && hex(s, 12, &id)) {
-		unsigned i = contact(s);
-		if (i == m->peers) {
-			if (i == PEERS + MESSAGES)
-				return false;
-			Peer *p = &m->peer[m->peers++];
-			memcpy(p->prefix, s, 12);
-			memcpy(p->name, s, 9); /* read only until listed by the node */
-		}
+		unsigned i = sender(s);
+		if (i == PEERS + MESSAGES)
+			return false;
 		add(DIRECT + i, s + 12, false);
 		return true;
 	}

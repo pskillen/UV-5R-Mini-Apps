@@ -75,7 +75,8 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	if (!m)
 		return APPS_EXIT;
-	m->dirty = true;
+	if (m->state != PAIR)
+		m->dirty = true;
  if (m->state == CHOOSE) {
   if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) m->selected ^= 1;
   if (k == KEY_ACT_EXIT) return APPS_EXIT;
@@ -90,8 +91,13 @@ static AppsResult_t key(KEY_Code_t k)
   const BleCentralFeature_t *api = BLE_Central();
   if (!api || api->status(m->handle) != BLE_CENTRAL_PIN) return APPS_STAY;
   int digit = KEY_Digit(k);
-  if (digit >= 0 && m->pin_len < 6) m->pin[m->pin_len++] = (char)('0' + digit);
-  else if (k == KEY_STAR && m->pin_len) m->pin[--m->pin_len] = 0;
+  if (digit >= 0 && m->pin_len < 6) {
+   m->pin[m->pin_len++] = (char)('0' + digit);
+   m->mask_dirty = true;
+  } else if (k == KEY_STAR && m->pin_len) {
+   m->pin[--m->pin_len] = 0;
+   m->mask_dirty = true;
+  }
   else if (k == KEY_ACT_MENU && m->pin_len == 6) {
    uint32_t pin = 0; for (unsigned i = 0; i < 6; i++) pin = pin * 10 + (unsigned)(m->pin[i] - '0');
    memset(m->pin, 0, sizeof m->pin); m->pin_len = 0;
@@ -107,7 +113,11 @@ static AppsResult_t key(KEY_Code_t k)
   if (k == KEY_9) direct_scan();
   return APPS_STAY;
  }
- if (m->direct && m->state == FAILED && (k == KEY_ACT_MENU || k == KEY_9)) { direct_scan(); return APPS_STAY; }
+ if (m->direct && m->state == FAILED && (k == KEY_ACT_MENU || k == KEY_9)) {
+  if (k == KEY_ACT_MENU && m->nodes) direct_connect();
+  else direct_scan();
+  return APPS_STAY;
+ }
 	if (m->state == READY && m->view == WRITE) {
 		TextResult_t result = TEXT_Key(&m->entry, k, gAppsUptimeMs);
 		if (result != TEXT_EDITING) {
@@ -146,7 +156,8 @@ static AppsResult_t key(KEY_Code_t k)
 			pick(CHATS);
 			return APPS_STAY;
 		}
-		if (k == KEY_1 || k == KEY_ACT_MENU) {
+		if (k == KEY_9 && m->direct) m->wake = true;
+		else if (k == KEY_1 || k == KEY_ACT_MENU) {
 			if (m->thread >= DIRECT && !m->peer[m->thread - DIRECT].writable) {
 				m->note = "CONTACT NOT LISTED";
 				return APPS_STAY;
@@ -274,7 +285,7 @@ static void draw_chat(void)
 		message_lines(msg->text + at, n - at, at ? 6 : 12, 1, 6);
 		Print(7, cut < n ? (at ? "4 FIRST HALF" : "4 MORE...") : "UP/DN HISTORY", COLOR_DIM);
 	}
-	Print(8, m->note ? m->note : msg && msg->own ? "FROM ME" : "2 PEERS     3 NODE",
+	Print(8, m->inbox_late && !m->pending ? "INBOX LATE  9 RETRY" : m->note ? m->note : msg && msg->own ? "FROM ME" : "2 PEERS     3 NODE",
 	      m->note || (msg && msg->own) ? COLOR_WARN : COLOR_DIM);
 	bool waiting = false;
 	for (unsigned i = 0; i < m->messages; i++)
@@ -344,6 +355,15 @@ static void draw_peers(void)
 	Print(9, "UP/DN PICK   MENU DM", COLOR_DIM);
 }
 
+static void draw_pin(void)
+{
+	char masked[7];
+	for (unsigned i = 0; i < 6; i++)
+		masked[i] = i < m->pin_len ? '*' : '_';
+	masked[6] = 0;
+	Print(3, masked, COLOR_RX);
+}
+
 static void draw(void)
 {
 	char b[32];
@@ -363,12 +383,9 @@ static void draw(void)
   Print(9, "MENU CONNECT 9 RESCAN", COLOR_INFO);
  } else if (m->direct && m->state == PAIR) {
   Clear("MESHCORE", "PAIR");
-  const BleCentralFeature_t *api = BLE_Central();
-  if (api && api->status(m->handle) == BLE_CENTRAL_PIN) {
+  if (m->pin_prompt) {
    Print(1, "Enter node PIN", COLOR_INFO);
-   for (unsigned i = 0; i < 6; i++) b[i] = i < m->pin_len ? '*' : '_';
-   b[6] = 0;
-   Print(3, b, COLOR_RX);
+   draw_pin();
    Print(7, "* DELETE", COLOR_DIM); Print(9, "MENU OK EXIT CANCEL", COLOR_INFO);
   } else Print(3, "Pairing...", COLOR_TEXT);
  } else if (m->direct && (m->state == CONNECT || m->state == DISCOVER || m->state == WAIT)) {
@@ -377,7 +394,11 @@ static void draw(void)
  } else if (m->state == FAILED) {
 		Clear("MESHCORE", "OFF");
 		Print(2, m->note, COLOR_WARN);
-		Print(5, m->direct ? "MENU RESCAN" : "Reopen app and", COLOR_TEXT);
+		if (m->down_reason) {
+			UI_FormatHex(Put(b, "HCI 0x"), m->down_reason, 2);
+			Print(3, b, COLOR_DIM);
+		}
+		Print(5, m->direct ? (m->nodes ? "MENU RETRY   9 SCAN" : "MENU RESCAN") : "Reopen app and", COLOR_TEXT);
 		if (!m->direct) Print(6, "restart bridge.py", COLOR_TEXT);
 		Print(9, "EXIT CLOSE", COLOR_INFO);
 	} else if (m->state == WAIT) {
@@ -445,7 +466,9 @@ static AppsResult_t tick(bool full)
 		draw();
 		m->refresh = gAppsUptimeMs;
 		m->dirty = false;
-	}
+	} else if (m->state == PAIR && m->pin_prompt && m->mask_dirty)
+		draw_pin();
+	m->mask_dirty = false;
 	return APPS_STAY;
 }
 

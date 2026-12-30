@@ -1,7 +1,12 @@
 /* Included as APPFILE by the firmware's tests/bitchat_host.c. */
 static const void *mock_feature(uint16_t id, uint16_t rev);
 #define SYS_Feature mock_feature
+static unsigned full_clears, mask_writes;
+#define Clear(title, right) (full_clears++, (Clear)(title, right))
+#define Print(row, text, color) do { if ((row) == 3) mask_writes++; (Print)(row, text, color); } while (0)
 #include "../meshtastic.c"
+#undef Print
+#undef Clear
 #include "../protocol.c"
 #include "../link.c"
 #undef SYS_Feature
@@ -26,6 +31,8 @@ static int rep_n;
 
 void inside(char what, const char *arg)
 {
+	if (what == 'J')
+		printf("lcd %u %u\n", full_clears, mask_writes);
 	if (what == 'F') {
 		mock_enabled = true;
 		mock_status = atoi(arg);

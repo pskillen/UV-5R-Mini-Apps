@@ -1,4 +1,4 @@
-# MESHTASTIC 0.4
+# MESHTASTIC 0.5
 
 MESHTASTIC turns an Open UV-5R Mini into a keypad and screen for a nearby Meshtastic node. The node handles LoRa. You can put your phone away once the node is set up.
 

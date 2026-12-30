@@ -15,7 +15,7 @@ typedef struct {
 typedef struct {
 	unsigned thread;
 	bool own, unread;
-	char text[BODY + 1];
+	char text[BODY + 1], prefix[13];
 } Message;
 typedef enum { WAIT, SYNC, CONFIRM, READY, FAILED, CHOOSE, SCAN, CONNECT, PAIR, DISCOVER } State;
 typedef struct { uint8_t addr[7]; char name[12]; int8_t rssi; } Node;
@@ -26,33 +26,37 @@ typedef struct {
 	State state;
 	View view;
 	bool direct, active, connected;
+	bool pin_prompt, mask_dirty;
 	char pin[7]; uint8_t pin_len, selected, nodes, signal;
 	Node device[NODES];
 	volatile uint16_t head, tail;
 	volatile bool ble_overflow;
+	volatile uint8_t down_reason;
 	uint8_t ring[RING], frame[MTU + 4], tx[100], notify_buf[260];
 	uint16_t notify_len; uint32_t notify_at;
 	uint16_t received, txlen, txsent, handle, mtu, credits;
 	uint16_t begin, end, limit, to, from, cccd;
 	Request request;
 	uint8_t command, next_command;
-	bool command_reply, wake;
-	uint32_t command_at, clock, clock_at, poll;
+	bool command_reply, wake, inbox_late;
+	uint32_t command_at, clock, clock_at, inbox_due;
 
 	const char *note;
 	bool dirty, pending, start;
-	uint8_t peers, messages, scroll, next, page, cursor, choices;
+	uint8_t peers, scroll, page, cursor, choices;
 	uint32_t refresh, activity, sent;
 	unsigned thread, targets[PEERS + MESSAGES];
 	char pair[22], node[22], mine[13];
 	Peer peer[PEERS + MESSAGES];
-	Message msg[MESSAGES];
 	TextEntry_t entry;
 	char edit[TYPED + 1];
 	/* One newline-terminated record in flight. Process it outside BT's receive callback. */
 	char rx[260];
 	unsigned used;
 	bool complete, overflow;
+	/* Only this tail survives MENU retry. A scan or exit clears it all. */
+	uint8_t node_key[32], messages, next;
+	Message msg[MESSAGES];
 } Mesh;
 _Static_assert(sizeof(Mesh) <= SCRATCH_LEN, "MESHCORE exceeds scratch");
 extern Mesh *m;

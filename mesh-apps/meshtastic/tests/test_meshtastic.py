@@ -322,12 +322,19 @@ def run(exe):
     assert not frames
     cmd("F 2")
     tick()
+    def lcd():
+        return tuple(map(int, cmd("J")[0].split()[1:]))
+    before = lcd()
+    tick(100)
+    assert lcd() == before, ("PIN redraws in one idle second", lcd()[0] - before[0])
     for k in "001235": key(k)
     key("STAR")
     key("4")
+    assert lcd() == (before[0], before[1] + 8), ("only the masked PIN row should change", before, lcd())
     screen("pin")
     key("MENU")
     assert "mock 1 1" in cmd("F 1")
+    assert lcd()[0] == before[0] + 1  # switch once to Pairing...
     assert not frames
     cmd("F 3")
     tick()

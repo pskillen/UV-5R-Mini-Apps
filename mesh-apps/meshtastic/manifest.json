@@ -1,7 +1,7 @@
 {
   "name": "MESHTASTIC",
   "title": "Meshtastic",
-  "version": "0.4",
+  "version": "0.5",
   "category": "Bluetooth",
   "description": "Connect to a nearby Meshtastic node, send direct messages and channel 0 broadcasts and see peers and last-heard times.",
   "sources": ["meshtastic.c", "meshtastic.h", "central.h", "protocol.c", "link.c"],

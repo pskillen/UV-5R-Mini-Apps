@@ -1,5 +1,10 @@
 /* Test shim for the upstream controller and LCD harness. */
+static unsigned full_clears, mask_writes;
+#define Clear(title, right) (full_clears++, (Clear)(title, right))
+#define Print(row, text, color) do { if ((row) == 3) mask_writes++; (Print)(row, text, color); } while (0)
 #include "../meshcore.c"
+#undef Print
+#undef Clear
 #include "../link.c"
 #include "../native_protocol.c"
 #include "../direct.c"
@@ -32,6 +37,8 @@ extern unsigned submitted;
 #endif
 void inside(char what, const char *p)
 {
+	if (what == 'J')
+		printf("lcd %u %u\n", full_clears, mask_writes);
 #ifdef DIRECT_TEST
  if (what == 'F') { mock_status = atoi(p); printf("mock %d %u\n", mock_status, submitted); }
  if (what == 'Q') printf("direct %d %d %d %u %u %u %s\n", m->state, m->request, m->command, m->peers, m->messages, m->pending, m->note ? m->note : "-");

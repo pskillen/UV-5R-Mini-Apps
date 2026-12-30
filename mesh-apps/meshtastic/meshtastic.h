@@ -27,6 +27,7 @@ typedef struct {
 	View view;
 	const char *note;
 	bool dirty, active, connected, pending, drain, pin_mode;
+	bool pin_prompt, mask_dirty;
 	char pin[7];
 	uint8_t pin_len;
 	uint8_t selected, nodes, peers, messages, scroll, next, signal, page;

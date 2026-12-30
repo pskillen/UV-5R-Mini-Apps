@@ -1,7 +1,7 @@
 {
   "name": "MESHCORE",
   "title": "MeshCore",
-  "version": "0.2",
+  "version": "0.3",
   "category": "Bluetooth",
   "description": "Connect directly to a MeshCore Bluetooth companion or use the PC bridge. Read channels, browse contacts and send texts.",
   "sources": [
